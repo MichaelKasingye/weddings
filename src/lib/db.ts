@@ -32,6 +32,8 @@ export type InviteDoc = {
   _id: ObjectId;
   tokenHash: string;
   purpose: 'join' | 'reset';
+  /** resets only: scrypt hash of the temporary code the person types instead of their password */
+  codeHash?: string | null;
   role: Role;
   userId?: ObjectId | null;
   createdBy: ObjectId;
@@ -53,7 +55,8 @@ export type SmsRecord = SendRecord & {
 export type GuestDoc = {
   _id: ObjectId;
   name: string;
-  phone: string; // E.164, e.g. +256772123456
+  phone: string; // E.164, e.g. +256772123456; empty when there is no usable number
+  phoneRaw?: string | null; // what the uploaded list had, when it couldn't be read as a phone number
   seats: number;
   code: string; // the random part of the personal link
   slug: string; // the readable part of the personal link

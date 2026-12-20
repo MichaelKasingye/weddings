@@ -38,7 +38,7 @@ export default async function GuestHistoryPage({ params }: { params: Promise<{ i
       <div className="page-head">
         <div>
           <h1>{guest.name}</h1>
-          <p>{formatPhone(guest.phone)} · {guest.seats} {guest.seats === 1 ? 'seat' : 'seats'}</p>
+          <p>{formatPhone(guest.phone) || 'No phone number'} · {guest.seats} {guest.seats === 1 ? 'seat' : 'seats'}</p>
         </div>
         <div className="flex gap-2">
           <a className="btn" href={guestPath(guest)} target="_blank" rel="noopener"><Icon name="external" /> View invitation</a>

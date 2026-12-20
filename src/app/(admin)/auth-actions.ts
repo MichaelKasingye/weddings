@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { ObjectId } from 'mongodb';
 import { col, type UserDoc } from '@/lib/db';
 import { timingSafeEqual } from 'node:crypto';
-import { checkPasswordStrength, hashPassword, sha256, verifyPassword } from '@/lib/crypto';
+import { checkPasswordStrength, hashPassword, newToken, plainTempCode, sha256, verifyPassword } from '@/lib/crypto';
 import { checkUsername, endAllSessions, endSession, logActivity, startSession } from '@/lib/auth';
 import { clear, clientIp, count, hit } from '@/lib/ratelimit';
 import { findValidInvite } from '@/lib/invites';
@@ -13,6 +13,22 @@ export type FormState = { error?: string; ok?: string } | undefined;
 
 const MAX_LOGIN_FAILS = 10;
 const LOGIN_WINDOW = 15 * 60;
+
+/**
+ * After a super admin pressed "Reset password": if `typed` is the temporary code, returns a one-time token
+ * for the "set a new password" page. The code itself only works here, behind the login's limit on wrong tries.
+ */
+async function tokenForTempCode(user: UserDoc, typed: string): Promise<string | null> {
+  const invites = await col('invites');
+  const invite = await invites.findOne(
+    { purpose: 'reset', userId: user._id, usedAt: null, revokedAt: null, expiresAt: { $gt: new Date() } },
+    { sort: { createdAt: -1 } },
+  );
+  if (!invite?.codeHash || !(await verifyPassword(plainTempCode(typed), invite.codeHash))) return null;
+  const token = newToken();
+  const updated = await invites.updateOne({ _id: invite._id, usedAt: null, revokedAt: null }, { $set: { tokenHash: sha256(token) } });
+  return updated.matchedCount ? token : null;
+}
 
 export async function loginAction(_: FormState, form: FormData): Promise<FormState> {
   const username = String(form.get('username') || '').trim();
@@ -27,6 +43,11 @@ export async function loginAction(_: FormState, form: FormData): Promise<FormSta
 
   const user = await (await col('users')).findOne({ usernameLower: username.toLowerCase(), active: true });
   if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    const token = user && (await tokenForTempCode(user, password));
+    if (token) {
+      await clear(userKey);
+      redirect(`/join/${token}`); // "Create a new password"
+    }
     await Promise.all([hit(ipKey, LOGIN_WINDOW), hit(userKey, LOGIN_WINDOW)]);
     return { error: 'Wrong username or password.' };
   }
@@ -149,7 +170,7 @@ export async function joinAction(_: FormState, form: FormData): Promise<FormStat
     if (!claimed.modifiedCount) return { error: 'This link was already used.' };
     await users.updateOne({ _id: resetUser._id }, { $set: { passwordHash: await hashPassword(password) } });
     await endAllSessions(resetUser._id);
-    await logActivity({ id: resetUser._id.toHexString(), _id: resetUser._id, username: resetUser.username, role: resetUser.role }, 'Reset their password with a reset link');
+    await logActivity({ id: resetUser._id.toHexString(), _id: resetUser._id, username: resetUser.username, role: resetUser.role }, 'Created a new password after a reset');
     await startSession(resetUser);
     redirect('/dashboard');
   }

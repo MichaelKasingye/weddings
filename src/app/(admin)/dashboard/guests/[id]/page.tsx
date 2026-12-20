@@ -23,7 +23,7 @@ export default async function EditGuestPage({ params }: { params: Promise<{ id: 
       <section className="panel p-5">
         <ActionForm action={updateGuestAction}>
           <input type="hidden" name="id" value={id} />
-          <GuestFields name={guest.name} phone={formatPhone(guest.phone)} seats={guest.seats} />
+          <GuestFields name={guest.name} phone={formatPhone(guest.phone) || guest.phoneRaw || ''} seats={guest.seats} />
           <p className="muted text-xs">
             Personal link: <a className="underline break-all" href={guestUrl(guest)} target="_blank" rel="noopener">{guestUrl(guest)}</a>
             <br />If you change the name, a link already sent keeps working.

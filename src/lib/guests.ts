@@ -56,6 +56,8 @@ export type GuestRow = {
   name: string;
   phone: string;
   phoneDisplay: string;
+  /** what the uploaded list had, when it isn't a usable number */
+  phoneRaw: string | null;
   seats: number;
   url: string;
   path: string;
@@ -76,6 +78,7 @@ export function toGuestRow(g: GuestDoc, templates: { whatsapp: string; sms: stri
     name: g.name,
     phone: g.phone,
     phoneDisplay: formatPhone(g.phone),
+    phoneRaw: g.phoneRaw || null,
     seats: g.seats,
     url: guestUrl(g),
     path: guestPath(g),

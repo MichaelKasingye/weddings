@@ -35,9 +35,9 @@ The first time, open **http://localhost:3000/setup** and choose the super admin'
 
 **Adding an admin:** Team → *Create invite link*. Send the link any way you like (WhatsApp, SMS, email). It works **once** and expires after **24 hours**. The person opens it and chooses a username and password.
 
-**Forgotten password (admin):** Team → *Reset password* gives a new one-time 24-hour link for that admin. There's no email reset.
+**Forgotten password (admin):** a super admin presses Team → *Reset password*. The old password stops working, the person is logged out, and a temporary code is shown once. They log in with their username and that code, and are asked to create a new password. The code expires after 24 hours. There's no email reset.
 
-**Forgotten password (super admin):** another super admin can make a reset link for them on the Team page. Otherwise there are two ways:
+**Forgotten password (super admin):** another super admin can reset it the same way on the Team page. Otherwise there are two ways:
 - **On the website:** on the login page, click *Reset it with the setup code* (`/recover`). If there are several super admins, choose which one. Enter the `SETUP_CODE` from the environment variables and a new password. After 5 wrong codes, that address has to wait an hour.
 - **From a computer with the project:** run `npm run reset-password` (or `npm run reset-password -- <username>` for any admin). It asks for the new password twice. It uses `MONGODB_URI` from `.env.local`, so for the live site, put the Vercel value in `.env.local` or in front of the command (`MONGODB_URI="…" npm run reset-password`). This works even when the website is down.
 
@@ -53,7 +53,8 @@ Upload an Excel (`.xlsx`) or CSV file (Upload list), or paste the list.
 | Dr. Sarah Kato | +256 701 234567 | |
 
 - **Name** is shown exactly as written on the invitation. A separate *Title* column (Mr./Mrs./Dr.) is joined onto the name.
-- **Phone** can be written any way. Numbers without a country code are read as Ugandan.
+- **Phone** can be written any way. Numbers without a country code are read as Ugandan (0772… becomes +256 772…). With two numbers in one cell, the first is used.
+- **No phone number, or one that can't be read:** the guest is still added and gets a link. The guest list marks them *No phone number* or *Check phone number*, with a button to add it and a *No phone* filter. Uploading the list again with the number filled in completes that guest instead of adding them twice.
 - **Seats** is optional. If it's empty, it's 2 when the name has "Mr. & Mrs.", otherwise 1.
 
 Before anything is saved, you see a preview with bad numbers and duplicates marked. Uploading again only adds new guests. Renaming a guest keeps their link working: an old link moves to the new name.

@@ -4,9 +4,11 @@ import { revalidatePath } from 'next/cache';
 import { ObjectId } from 'mongodb';
 import { col, type GuestDoc } from '@/lib/db';
 import { assertUser, checkUsername, endAllSessions, logActivity, MAX_SUPER_ADMINS, type CurrentUser } from '@/lib/auth';
-import { checkPasswordStrength, hashPassword, newToken, sha256, verifyPassword } from '@/lib/crypto';
+import { checkPasswordStrength, hashPassword, newTempCode, newToken, plainTempCode, sha256, verifyPassword } from '@/lib/crypto';
+import { clear } from '@/lib/ratelimit';
 import { checkGuestName, checkSeats, fillMessage, slugify, uniqueGuestCode } from '@/lib/guests';
 import { normalizePhone } from '@/lib/phone';
+import { guestMatcher } from '@/lib/guest-match';
 import { appUrl, getSettings } from '@/lib/settings';
 import { sendSms, smsConfig } from '@/lib/sms';
 import { INVITE_HOURS } from '@/lib/invites';
@@ -25,11 +27,13 @@ const errMsg = (e: unknown) => { const db = classifyDbError(e); return db ? `${d
    Guests (super admin)
    ===================================================================== */
 
-async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unknown; seats?: unknown }, taken?: Set<string>): Promise<Result<{ guest: GuestDoc }>> {
+/** A phone number is optional. With keepUnreadable, one that can't be read is kept in phoneRaw to be corrected later. */
+async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unknown; seats?: unknown }, taken?: Set<string>, keepUnreadable = false): Promise<Result<{ guest: GuestDoc }>> {
   const n = checkGuestName(String(input.name ?? ''));
   if (!n.ok) return { ok: false, error: n.error };
-  const phone = normalizePhone(String(input.phone ?? ''));
-  if (!phone) return { ok: false, error: `“${String(input.phone ?? '')}” is not a valid phone number.` };
+  const typed = String(input.phone ?? '').trim();
+  const phone = normalizePhone(typed) ?? '';
+  if (typed && !phone && !keepUnreadable) return { ok: false, error: `“${String(input.phone ?? '')}” is not a valid phone number.` };
   const s = checkSeats(input.seats, defaultSeats(n.name));
   if (!s.ok) return { ok: false, error: s.error };
   const now = new Date();
@@ -37,7 +41,7 @@ async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unkn
   taken?.add(code);
   return {
     ok: true,
-    guest: { _id: new ObjectId(), name: n.name, phone, seats: s.seats, code, slug: slugify(n.name), createdAt: now, createdBy: user._id, updatedAt: now, whatsapp: null, sms: null, opens: null },
+    guest: { _id: new ObjectId(), name: n.name, phone, phoneRaw: phone ? null : typed.slice(0, 60) || null, seats: s.seats, code, slug: slugify(n.name), createdAt: now, createdBy: user._id, updatedAt: now, whatsapp: null, sms: null, opens: null },
   };
 }
 
@@ -62,12 +66,18 @@ export async function updateGuestAction(_: FormState, form: FormData): Promise<F
     if (!id) return { error: 'Guest not found.' };
     const n = checkGuestName(String(form.get('name') || ''));
     if (!n.ok) return { error: n.error };
-    const phone = normalizePhone(String(form.get('phone') || ''));
-    if (!phone) return { error: 'That is not a valid phone number.' };
+    const guests = await col('guests');
+    const typed = String(form.get('phone') || '').trim();
+    const phone = normalizePhone(typed) ?? '';
+    if (typed && !phone) {
+      // an unreadable number from the upload may stay as it is while something else is edited
+      const before = await guests.findOne({ _id: id }, { projection: { phoneRaw: 1 } });
+      if (before?.phoneRaw !== typed) return { error: 'That is not a valid phone number. Correct it, or leave it empty.' };
+    }
     const s = checkSeats(form.get('seats'), defaultSeats(n.name));
     if (!s.ok) return { error: s.error };
     // the link code never changes, so a link already sent keeps working (it moves to the new name)
-    const res = await (await col('guests')).updateOne({ _id: id }, { $set: { name: n.name, phone, seats: s.seats, slug: slugify(n.name), updatedAt: new Date() } });
+    const res = await guests.updateOne({ _id: id }, { $set: { name: n.name, phone, phoneRaw: phone ? null : typed || null, seats: s.seats, slug: slugify(n.name), updatedAt: new Date() } });
     if (!res.matchedCount) return { error: 'Guest not found.' };
     await logActivity(user, 'Edited a guest', { guest: n.name });
     refresh();
@@ -94,32 +104,41 @@ export async function deleteGuestsAction(ids: string[]): Promise<Result<{ delete
 }
 
 export type ImportRow = { name: string; phone: string; seats?: string | number | null };
-export type ImportResult = Result<{ added: number; skipped: { row: number; name: string; reason: string }[] }>;
+export type ImportResult = Result<{ added: number; completed: number; skipped: { row: number; name: string; reason: string }[] }>;
 
-/** Adds the rows from an uploaded guest list. Rows already on the list (same name and phone) are skipped. */
+/** Adds the rows from an uploaded guest list. Rows already on the list are skipped; a missing phone number is filled in. */
 export async function importGuestsAction(rows: ImportRow[]): Promise<ImportResult> {
   try {
     const user = await assertUser('super');
     if (!Array.isArray(rows) || !rows.length) return { ok: false, error: 'The file has no guests.' };
     if (rows.length > 3000) return { ok: false, error: 'Please upload at most 3,000 guests at a time.' };
     const guests = await col('guests');
-    const existing = new Set((await guests.find({}, { projection: { name: 1, phone: 1 } }).toArray()).map((g) => g.name.toLowerCase() + '|' + g.phone));
+    const match = guestMatcher(await guests.find({}, { projection: { name: 1, phone: 1 } }).toArray());
+    const seen = new Set<string>();
+    let completed = 0;
     const taken = new Set<string>();
     const toAdd: GuestDoc[] = [];
     const skipped: { row: number; name: string; reason: string }[] = [];
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
-      const built = await buildGuest(user, r, taken);
+      const built = await buildGuest(user, r, taken, true);
       if (!built.ok) { skipped.push({ row: i + 1, name: String(r?.name ?? ''), reason: built.error }); continue; }
-      const key = built.guest.name.toLowerCase() + '|' + built.guest.phone;
-      if (existing.has(key)) { skipped.push({ row: i + 1, name: built.guest.name, reason: 'Already on the guest list.' }); continue; }
-      existing.add(key);
-      toAdd.push(built.guest);
+      const g = built.guest;
+      const key = [g.name.toLowerCase(), g.phone, g.phone ? '' : g.phoneRaw ?? ''].join('|');
+      if (seen.has(key)) { skipped.push({ row: i + 1, name: g.name, reason: 'Appears twice in this file.' }); continue; }
+      seen.add(key);
+      const m = match(g.name, g.phone);
+      if (m === 'skip') { skipped.push({ row: i + 1, name: g.name, reason: 'Already on the guest list.' }); continue; }
+      if (m === 'fill') {
+        const res = await guests.updateOne({ name: g.name, phone: '' }, { $set: { phone: g.phone, phoneRaw: null, updatedAt: new Date() } }, { collation: { locale: 'en', strength: 2 } });
+        if (res.matchedCount) { completed++; continue; }
+      }
+      toAdd.push(g);
     }
     if (toAdd.length) await guests.insertMany(toAdd, { ordered: false });
-    await logActivity(user, `Uploaded a guest list: ${toAdd.length} added, ${skipped.length} skipped`);
+    await logActivity(user, `Uploaded a guest list: ${toAdd.length} added, ${completed ? `${completed} phone number(s) filled in, ` : ''}${skipped.length} skipped`);
     refresh();
-    return { ok: true, added: toAdd.length, skipped };
+    return { ok: true, added: toAdd.length, completed, skipped };
   } catch (e) {
     return { ok: false, error: errMsg(e) };
   }
@@ -177,6 +196,7 @@ export async function sendSmsAction(ids: string[]): Promise<SmsSendResult> {
     const list = await guests.find({ _id: { $in: objectIds } }).toArray();
     const results: { id: string; ok: boolean; error?: string }[] = [];
     for (const g of list) {
+      if (!g.phone) { results.push({ id: g._id.toHexString(), ok: false, error: `${g.name} has no phone number` }); continue; }
       const r = await sendSms(g.phone, fillMessage(settings.smsMessage, g));
       const at = new Date();
       await guests.updateOne(
@@ -200,15 +220,15 @@ export async function sendSmsAction(ids: string[]): Promise<SmsSendResult> {
    Team (super admin)
    ===================================================================== */
 
-async function makeLink(user: CurrentUser, purpose: 'join' | 'reset', userId: ObjectId | null): Promise<string> {
+async function makeJoinLink(user: CurrentUser): Promise<string> {
   const token = newToken();
   const now = new Date();
   await (await col('invites')).insertOne({
     _id: new ObjectId(),
     tokenHash: sha256(token),
-    purpose,
+    purpose: 'join',
     role: 'admin',
-    userId,
+    userId: null,
     createdBy: user._id,
     createdAt: now,
     expiresAt: new Date(now.getTime() + INVITE_HOURS * 3600_000),
@@ -222,7 +242,7 @@ async function makeLink(user: CurrentUser, purpose: 'join' | 'reset', userId: Ob
 export async function createInviteLinkAction(): Promise<Result<{ link: string }>> {
   try {
     const user = await assertUser('super');
-    const link = await makeLink(user, 'join', null);
+    const link = await makeJoinLink(user);
     await logActivity(user, 'Created an admin invite link');
     refresh();
     return { ok: true, link };
@@ -231,18 +251,44 @@ export async function createInviteLinkAction(): Promise<Result<{ link: string }>
   }
 }
 
-export async function createResetLinkAction(userId: string): Promise<Result<{ link: string; username: string }>> {
+/**
+ * Resets someone's password: the old one stops working, they are logged out everywhere, and a temporary code is
+ * returned (shown once). Logging in with the code takes them to "create a new password".
+ */
+export async function resetPasswordAction(userId: string): Promise<Result<{ code: string; username: string; loginUrl: string }>> {
   try {
     const user = await assertUser('super');
     const _id = oid(userId);
-    const target = _id ? await (await col('users')).findOne({ _id, active: true }) : null;
+    const users = await col('users');
+    const target = _id ? await users.findOne({ _id, active: true }) : null;
     if (!target) return { ok: false, error: 'Admin not found.' };
-    // older reset links for this admin stop working
-    await (await col('invites')).updateMany({ purpose: 'reset', userId: target._id, usedAt: null, revokedAt: null }, { $set: { revokedAt: new Date() } });
-    const link = await makeLink(user, 'reset', target._id);
-    await logActivity(user, 'Created a password reset link', { admin: target.username });
+    if (target._id.equals(user._id)) return { ok: false, error: 'Change your own password under My account.' };
+
+    const invites = await col('invites');
+    const code = newTempCode();
+    const now = new Date();
+    // earlier codes and links for this person stop working
+    await invites.updateMany({ purpose: 'reset', userId: target._id, usedAt: null, revokedAt: null }, { $set: { revokedAt: now } });
+    await invites.insertOne({
+      _id: new ObjectId(),
+      tokenHash: sha256(newToken()), // replaced by a real one when they log in with the code
+      codeHash: await hashPassword(plainTempCode(code)),
+      purpose: 'reset',
+      role: target.role,
+      userId: target._id,
+      createdBy: user._id,
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + INVITE_HOURS * 3600_000),
+      usedAt: null,
+      usedBy: null,
+      revokedAt: null,
+    });
+    await users.updateOne({ _id: target._id }, { $set: { passwordHash: '' } }); // no password matches an empty hash
+    await endAllSessions(target._id);
+    await clear('login-user:' + target.usernameLower); // they may be paused after guessing their old password
+    await logActivity(user, 'Reset a password', { admin: target.username });
     refresh();
-    return { ok: true, link, username: target.username };
+    return { ok: true, code, username: target.username, loginUrl: `${appUrl()}/login` };
   } catch (e) {
     return { ok: false, error: errMsg(e) };
   }

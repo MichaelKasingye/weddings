@@ -10,7 +10,7 @@ import { getSettings } from '@/lib/settings';
 import { smsConfig } from '@/lib/sms';
 
 // a list from a client component can't be used here (it would be a client reference), so it's repeated
-const FILTER_KEYS: Filter[] = ['all', 'unsent', 'sent', 'viewed', 'unviewed', 'pdf'];
+const FILTER_KEYS: Filter[] = ['all', 'unsent', 'sent', 'viewed', 'unviewed', 'pdf', 'nophone'];
 // old addresses (from before "opened" became "viewed") still work
 const RENAMED: Record<string, Filter> = { opened: 'viewed', unopened: 'unviewed' };
 

@@ -23,8 +23,8 @@ export default async function JoinPage({ params }: { params: Promise<{ token: st
   const expires = found.invite.expiresAt.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Kampala' });
   return (
     <AuthCard
-      title={reset ? `Set a new password for ${found.user!.username}` : 'Join the invitations team'}
-      subtitle={reset ? `This link works once, until ${expires}.` : `Choose your username and password. This link works once, until ${expires}.`}
+      title={reset ? `Create a new password, ${found.user!.username}` : 'Join the invitations team'}
+      subtitle={reset ? 'Your password was reset. Choose a new one to continue.' : `Choose your username and password. This link works once, until ${expires}.`}
     >
       <ActionForm action={joinAction}>
         <input type="hidden" name="token" value={token} />

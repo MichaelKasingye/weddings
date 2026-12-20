@@ -26,7 +26,7 @@ export default async function LoginPage() {
         </div>
         <SubmitButton className="btn btn-primary btn-lg w-full" pendingText="Logging in…">Log in</SubmitButton>
         <p className="muted text-xs text-center">
-          Forgot your password? Ask the super admin for a reset link.
+          Forgot your password? Ask a super admin to reset it, then log in with the code they give you.
           <br />
           Super admin? <a className="underline" href="/recover">Reset it with the setup code</a>.
         </p>

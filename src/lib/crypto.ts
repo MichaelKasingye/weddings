@@ -32,6 +32,15 @@ export function newGuestCode(): string {
   for (let i = 0; i < CODE_LENGTH; i++) s += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
   return s;
 }
+/** A temporary login code after a password reset, e.g. "k3x9-pqrt": easy to read out, 31^8 possibilities. */
+export function newTempCode(): string {
+  let s = '';
+  for (let i = 0; i < 8; i++) s += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return `${s.slice(0, 4)}-${s.slice(4)}`;
+}
+/** Capitals, spaces and the dash don't matter when the code is typed. */
+export const plainTempCode = (s: string) => s.toLowerCase().replace(/[\s-]/g, '');
+
 export const isGuestCode = (s: string) => s.length === CODE_LENGTH && [...s].every((c) => CODE_ALPHABET.includes(c));
 
 export function checkPasswordStrength(pw: string): string | null {

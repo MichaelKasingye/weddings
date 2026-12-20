@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { when } from '@/lib/format';
-import { createInviteLinkAction, createResetLinkAction, removeAdminAction, revokeInviteAction, setAdminRoleAction } from '@/app/(admin)/dashboard/actions';
+import { createInviteLinkAction, removeAdminAction, resetPasswordAction, revokeInviteAction, setAdminRoleAction } from '@/app/(admin)/dashboard/actions';
 
 type U = { id: string; username: string; role: 'super' | 'admin'; lastLoginAt: string | null; createdAt: string };
 type P = { id: string; purpose: 'join' | 'reset'; forUser: string | null; createdAt: string; expiresAt: string };
@@ -26,8 +26,29 @@ function NewLink({ link, title, message, onClose }: { link: string; title: strin
   );
 }
 
+/** The temporary code after a password reset, shown once. */
+function NewCode({ code, username, loginUrl, onClose }: { code: string; username: string; loginUrl: string; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const message = `${username}, your password for the wedding invitations dashboard was reset. Log in at ${loginUrl} with the username "${username}" and this temporary code as the password: ${code} (you will then create a new password).`;
+  return (
+    <div className="alert alert-ok space-y-2" role="status">
+      <p className="font-semibold">Password reset for {username}</p>
+      <p>Temporary code: <code className="text-base font-semibold select-all">{code}</code></p>
+      <p className="text-xs">Give it to {username}. They log in with it as their password and are asked to create a new one. It expires in 24 hours and won’t be shown again.</p>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn btn-sm btn-primary" onClick={async () => { try { await navigator.clipboard.writeText(message); setCopied(true); } catch { /* the code above is selectable */ } }}>
+          {copied ? 'Copied ✓' : 'Copy message'}
+        </button>
+        <a className="btn btn-sm btn-wa" href={'https://wa.me/?text=' + encodeURIComponent(message)} target="_blank" rel="noopener">Send on WhatsApp</a>
+        <button className="btn btn-sm" onClick={onClose}>Done</button>
+      </div>
+    </div>
+  );
+}
+
 export default function TeamManager({ meId, maxSupers, users, pending }: { meId: string; maxSupers: number; users: U[]; pending: P[] }) {
   const [link, setLink] = useState<{ link: string; title: string; message: string } | null>(null);
+  const [code, setCode] = useState<{ code: string; username: string; loginUrl: string } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -39,10 +60,10 @@ export default function TeamManager({ meId, maxSupers, users, pending }: { meId:
     else setError(r.error);
   }
   async function reset(u: U) {
-    if (!confirm(`Create a password reset link for ${u.username}? Any older reset link for them stops working.`)) return;
+    if (!confirm(`Reset the password for ${u.username}? Their current password stops working and they are logged out. You get a temporary code to give them.`)) return;
     setError('');
-    const r = await createResetLinkAction(u.id);
-    if (r.ok) setLink({ link: r.link, title: `Password reset link for ${r.username}`, message: `${r.username}, open this link to set a new password for the wedding invitations dashboard:` });
+    const r = await resetPasswordAction(u.id);
+    if (r.ok) { setLink(null); setCode({ code: r.code, username: r.username, loginUrl: r.loginUrl }); }
     else setError(r.error);
   }
   const supers = users.filter((u) => u.role === 'super').length;
@@ -65,7 +86,7 @@ export default function TeamManager({ meId, maxSupers, users, pending }: { meId:
     if (!r.ok) setError(r.error);
   }
   async function revoke(p: P) {
-    if (!confirm('Cancel this link? It will stop working.')) return;
+    if (!confirm(p.purpose === 'reset' ? `Cancel this code? ${p.forUser ?? 'They'} can’t log in until you reset their password again.` : 'Cancel this link? It will stop working.')) return;
     const r = await revokeInviteAction(p.id);
     if (!r.ok) setError(r.error);
   }
@@ -74,6 +95,8 @@ export default function TeamManager({ meId, maxSupers, users, pending }: { meId:
     <div className="space-y-4">
       {error && <p className="alert alert-bad">{error}</p>}
       {link && <NewLink {...link} onClose={() => setLink(null)} />}
+
+      {code && <NewCode key={code.code} {...code} onClose={() => setCode(null)} />}
 
       <section className="panel p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -126,7 +149,7 @@ export default function TeamManager({ meId, maxSupers, users, pending }: { meId:
       </section>
 
       <section className="panel">
-        <h2 className="font-semibold px-5 pt-4 pb-2">Links not used yet ({pending.length})</h2>
+        <h2 className="font-semibold px-5 pt-4 pb-2">Links and codes not used yet ({pending.length})</h2>
         {pending.length === 0 ? (
           <p className="muted text-sm px-5 pb-4">None.</p>
         ) : (
@@ -137,7 +160,7 @@ export default function TeamManager({ meId, maxSupers, users, pending }: { meId:
                   <p className="font-medium">{p.purpose === 'join' ? 'Admin invite' : `Password reset for ${p.forUser ?? '?'}`}</p>
                   <p className="muted text-xs">Created {when(p.createdAt)} · expires {when(p.expiresAt)}</p>
                 </div>
-                <button className="btn btn-sm btn-danger" onClick={() => revoke(p)}>Cancel link</button>
+                <button className="btn btn-sm btn-danger" onClick={() => revoke(p)}>Cancel</button>
               </li>
             ))}
           </ul>

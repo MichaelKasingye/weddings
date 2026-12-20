@@ -8,7 +8,7 @@ import { when } from '@/lib/format';
 import { clearSentAction, deleteGuestsAction, markWhatsappSentAction, sendSmsAction } from '@/app/(admin)/dashboard/actions';
 import { useGuestMutation, useGuests, useSetGuests } from '@/lib/queries';
 
-export type Filter = 'all' | 'unsent' | 'sent' | 'viewed' | 'unviewed' | 'pdf';
+export type Filter = 'all' | 'unsent' | 'sent' | 'viewed' | 'unviewed' | 'pdf' | 'nophone';
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'unsent', label: 'Not sent' },
@@ -16,11 +16,12 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'viewed', label: 'Viewed' },
   { key: 'unviewed', label: 'Sent, not viewed' },
   { key: 'pdf', label: 'Downloaded PDF' },
+  { key: 'nophone', label: 'No phone' },
 ];
 
 const isSent = (g: GuestRow) => !!g.whatsapp || g.sms?.status === 'sent' || g.sms?.status === 'delivered';
 const matches = (g: GuestRow, f: Filter) =>
-  f === 'all' ? true : f === 'unsent' ? !isSent(g) : f === 'sent' ? isSent(g) : f === 'viewed' ? !!g.opens : f === 'pdf' ? !!g.pdf : isSent(g) && !g.opens;
+  f === 'all' ? true : f === 'unsent' ? !isSent(g) : f === 'sent' ? isSent(g) : f === 'viewed' ? !!g.opens : f === 'pdf' ? !!g.pdf : f === 'nophone' ? !g.phone : isSent(g) && !g.opens;
 const times = (n: number) => `${n}×`;
 
 const waUrl = (g: GuestRow) => `https://wa.me/${g.phone.replace(/\D/g, '')}?text=${encodeURIComponent(g.whatsappText)}`;
@@ -72,7 +73,7 @@ export default function GuestTable({
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
-    return rows.filter((g) => matches(g, filter) && (!q || g.name.toLowerCase().includes(q) || (qDigits.length >= 3 && g.phone.includes(qDigits))));
+    return rows.filter((g) => matches(g, filter) && (!q || g.name.toLowerCase().includes(q) || (qDigits.length >= 3 && (g.phone.includes(qDigits.replace(/^0/, '')) || (g.phoneRaw ?? '').replace(/\D/g, '').includes(qDigits)))));
   }, [rows, filter, query]);
   const byId = useMemo(() => new Map(rows.map((g) => [g.id, g])), [rows]);
 
@@ -126,7 +127,15 @@ export default function GuestTable({
     clearSent.mutate({ g, channel });
   }
 
-  async function sendSms(list: GuestRow[]) {
+  /** Guests that can be messaged; says so when some are left out. */
+  function withPhone(list: GuestRow[]) {
+    const ok = list.filter((g) => g.phone);
+    if (ok.length < list.length) setToast(`${list.length - ok.length} guest(s) left out: no phone number`);
+    return ok;
+  }
+
+  async function sendSms(all: GuestRow[]) {
+    const list = withPhone(all);
     if (!list.length) return;
     const cost = list.length === 1 ? `Send the SMS invitation to ${list[0].name} (${list[0].phoneDisplay})?` : `Send the SMS invitation to ${list.length} guests?`;
     const resend = list.filter((g) => g.sms?.status === 'sent' || g.sms?.status === 'delivered').length;
@@ -161,7 +170,7 @@ export default function GuestTable({
     const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
     const lines = [['Name', 'Phone', 'Seats', 'Link', 'WhatsApp sent', 'SMS', 'Views', 'Last viewed', 'PDF downloads', 'Last download'].map(esc).join(',')]
       .concat(list.map((g) => [
-        g.name, g.phoneDisplay, g.seats, g.url, g.whatsapp ? when(g.whatsapp.at) : '', g.sms ? g.sms.status : '',
+        g.name, g.phoneDisplay || g.phoneRaw || '', g.seats, g.url, g.whatsapp ? when(g.whatsapp.at) : '', g.sms ? g.sms.status : '',
         g.opens?.count ?? 0, g.opens ? when(g.opens.lastAt) : '', g.pdf?.count ?? 0, g.pdf ? when(g.pdf.lastAt) : '',
       ].map(esc).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -205,7 +214,7 @@ export default function GuestTable({
             <input type="checkbox" className="w-4 h-4" checked={allVisibleSelected} onChange={toggleAll} disabled={!visible.length} />
             {selected.size ? `${selected.size} selected` : <span className="muted">Select all</span>}
           </label>
-          <button className="btn btn-sm btn-wa" disabled={!selected.size} onClick={() => setQueue({ ids: selectedRows.map((g) => g.id), i: 0 })}>
+          <button className="btn btn-sm btn-wa" disabled={!selected.size} onClick={() => { const list = withPhone(selectedRows); if (list.length) setQueue({ ids: list.map((g) => g.id), i: 0 }); }}>
             <WhatsAppIcon /> Send on WhatsApp
           </button>
           {smsReady && (
@@ -238,8 +247,9 @@ export default function GuestTable({
                   <p className="font-medium leading-snug">
                     {g.name} <span className="subtle text-xs font-normal ml-1">{g.seats} {g.seats === 1 ? 'seat' : 'seats'}</span>
                   </p>
-                  <p className="muted text-[13px] tabular-nums">{g.phoneDisplay}</p>
+                  {g.phone && <p className="muted text-[13px] tabular-nums">{g.phoneDisplay}</p>}
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {!g.phone && <span className="chip chip-bad"><span className="dot" />{g.phoneRaw ? `Check phone number: ${g.phoneRaw}` : 'No phone number'}</span>}
                     {g.whatsapp && (
                       <span className="chip chip-ok" title={`Sent by ${g.whatsapp.byName}`}>
                         <span className="dot" />WhatsApp · {when(g.whatsapp.at)} · {g.whatsapp.byName}
@@ -268,10 +278,11 @@ export default function GuestTable({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <button className="btn btn-sm btn-wa" onClick={() => openWhatsApp(g)} title={`Open WhatsApp with the invitation for ${g.name}`}>
+                  {!g.phone && isSuper && <Link className="btn btn-sm" href={`/dashboard/guests/${g.id}`}><Icon name="plus" /> {g.phoneRaw ? 'Correct phone number' : 'Add phone number'}</Link>}
+                  {g.phone && <button className="btn btn-sm btn-wa" onClick={() => openWhatsApp(g)} title={`Open WhatsApp with the invitation for ${g.name}`}>
                     <WhatsAppIcon /> WhatsApp
-                  </button>
-                  {smsReady && <button className="btn btn-sm" disabled={!!smsBusy} onClick={() => sendSms([g])}><Icon name="message" /> SMS</button>}
+                  </button>}
+                  {smsReady && g.phone && <button className="btn btn-sm" disabled={!!smsBusy} onClick={() => sendSms([g])}><Icon name="message" /> SMS</button>}
                   <button className="btn btn-sm" onClick={() => copy(g.url)} title={g.url}><Icon name="copy" /> Copy link</button>
                   <a className="btn btn-sm px-2" href={g.path} target="_blank" rel="noopener" title="View invitation" aria-label={`View the invitation for ${g.name}`}><Icon name="external" /></a>
                   <Link className="btn btn-sm px-2" href={`/dashboard/guests/${g.id}/history`} title="History: views and PDF downloads" aria-label={`History for ${g.name}`}><Icon name="eye" /></Link>

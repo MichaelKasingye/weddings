@@ -11,7 +11,7 @@ export default async function UploadPage() {
         <h1>Upload the guest list</h1>
         <p className="muted text-sm">Every guest gets their own invitation link. Uploading again only adds the new guests.</p>
       </div>
-      <Uploader existingKeys={existing.map((g) => g.name.toLowerCase() + '|' + g.phone)} existingPhones={[...new Set(existing.map((g) => g.phone))]} />
+      <Uploader existing={existing.map((g) => ({ name: g.name, phone: g.phone }))} />
     </div>
   );
 }

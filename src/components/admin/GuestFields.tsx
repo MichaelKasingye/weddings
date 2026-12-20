@@ -20,7 +20,8 @@ export default function GuestFields({ name = '', phone = '', seats, withTitles =
       </div>
       <div>
         <label className="label" htmlFor="phone">Phone (WhatsApp)</label>
-        <input className="input" id="phone" name="phone" defaultValue={phone} required inputMode="tel" placeholder="0772 123456 or +256 772 123456" />
+        <input className="input" id="phone" name="phone" defaultValue={phone} inputMode="tel" placeholder="0772 123456 or +256 772 123456" />
+        <p className="muted text-xs mt-1">You can leave it empty and add it later. WhatsApp and SMS need it.</p>
       </div>
       <div>
         <label className="label" htmlFor="seats">Seats (invite for how many people)</label>
