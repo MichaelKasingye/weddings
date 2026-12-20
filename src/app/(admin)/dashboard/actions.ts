@@ -7,7 +7,7 @@ import { assertUser, checkUsername, endAllSessions, logActivity, MAX_SUPER_ADMIN
 import { checkPasswordStrength, hashPassword, newTempCode, newToken, plainTempCode, sha256, verifyPassword } from '@/lib/crypto';
 import { clear } from '@/lib/ratelimit';
 import { checkGuestName, checkSeats, fillMessage, slugify, uniqueGuestCode } from '@/lib/guests';
-import { normalizePhone } from '@/lib/phone';
+import { normalizePhone, PHONE_HELP } from '@/lib/phone';
 import { guestMatcher } from '@/lib/guest-match';
 import { appUrl, getSettings } from '@/lib/settings';
 import { sendSms, smsConfig } from '@/lib/sms';
@@ -33,7 +33,7 @@ async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unkn
   if (!n.ok) return { ok: false, error: n.error };
   const typed = String(input.phone ?? '').trim();
   const phone = normalizePhone(typed) ?? '';
-  if (typed && !phone && !keepUnreadable) return { ok: false, error: `“${String(input.phone ?? '')}” is not a valid phone number.` };
+  if (typed && !phone && !keepUnreadable) return { ok: false, error: `“${String(input.phone ?? '')}” can’t be read as a phone number. ${PHONE_HELP}` };
   const s = checkSeats(input.seats, defaultSeats(n.name));
   if (!s.ok) return { ok: false, error: s.error };
   const now = new Date();
@@ -72,7 +72,7 @@ export async function updateGuestAction(_: FormState, form: FormData): Promise<F
     if (typed && !phone) {
       // an unreadable number from the upload may stay as it is while something else is edited
       const before = await guests.findOne({ _id: id }, { projection: { phoneRaw: 1 } });
-      if (before?.phoneRaw !== typed) return { error: 'That is not a valid phone number. Correct it, or leave it empty.' };
+      if (before?.phoneRaw !== typed) return { error: `“${typed}” can’t be read as a phone number. ${PHONE_HELP} Or leave it empty.` };
     }
     const s = checkSeats(form.get('seats'), defaultSeats(n.name));
     if (!s.ok) return { error: s.error };
@@ -387,7 +387,7 @@ export async function saveRsvpAction(_: FormState, form: FormData): Promise<Form
       if (!name) return { error: `Contact ${i + 1}: the name is missing.` };
       if (name.length > 40) return { error: `Contact ${i + 1}: the name is too long for the RSVP bar (40 characters at most).` };
       const e164 = normalizePhone(phoneRaw);
-      if (!e164) return { error: `Contact ${i + 1}: “${phoneRaw}” is not a valid phone number.` };
+      if (!e164) return { error: `Contact ${i + 1}: “${phoneRaw}” can’t be read as a phone number. ${PHONE_HELP}` };
       // shown on the poster as typed (e.g. "+256 771 008212"); the number itself is checked above
       contacts.push({ name, phone: phoneRaw.replace(/\s+/g, ' ') });
     }

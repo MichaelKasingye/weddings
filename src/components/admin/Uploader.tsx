@@ -143,7 +143,7 @@ export default function Uploader({ existing }: { existing: { name: string; phone
         <h2 className="font-semibold">1. Choose the file</h2>
         <p className="muted text-sm">
           An Excel (.xlsx) or CSV file with a <b>Name</b> column and a <b>Phone</b> column. Guests without a phone number are added too, and you can fill it in later. A <b>Seats</b> column is optional
-          (empty = 2 for “Mr. &amp; Mrs.”, otherwise 1). Phone numbers can be written any way: 0772 123456, 772123456, +256 772 123456.
+          (empty = 2 for “Mr. &amp; Mrs.”, otherwise 1). Phone numbers can be written any way: 0772 123456, +256 772 123456, or any country with + and its code (+44 7911 123456).
         </p>
         <div className="flex flex-wrap items-center gap-3">
           <label className="btn btn-primary cursor-pointer">

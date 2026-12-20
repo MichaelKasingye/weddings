@@ -53,7 +53,7 @@ Upload an Excel (`.xlsx`) or CSV file (Upload list), or paste the list.
 | Dr. Sarah Kato | +256 701 234567 | |
 
 - **Name** is shown exactly as written on the invitation. A separate *Title* column (Mr./Mrs./Dr.) is joined onto the name.
-- **Phone** can be written any way. Numbers without a country code are read as Ugandan (0772… becomes +256 772…). With two numbers in one cell, the first is used.
+- **Phone** can be written any way. Any country works with + and the country code (+44 7911 123456, or 0044…); a number the phone library doesn't know yet is still kept if it has 8 to 15 digits. Numbers without a country code are read as Ugandan (0772… becomes +256 772…). With two numbers in one cell, the first is used.
 - **No phone number, or one that can't be read:** the guest is still added and gets a link. The guest list marks them *No phone number* or *Check phone number*, with a button to add it and a *No phone* filter. Uploading the list again with the number filled in completes that guest instead of adding them twice.
 - **Seats** is optional. If it's empty, it's 2 when the name has "Mr. & Mrs.", otherwise 1.
 
