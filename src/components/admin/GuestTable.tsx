@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GuestRow } from '@/lib/guests';
 import Icon from './Icon';
 import { when } from '@/lib/format';
@@ -33,6 +33,22 @@ const smsUrl = (g: GuestRow) => `sms:${g.phone}?&body=${encodeURIComponent(g.sms
 /** How many SMS a text costs: 160 characters fit in one, longer ones are split into parts of 153. */
 const smsParts = (t: string) => (t.length <= 160 ? 1 : Math.ceil(t.length / 153));
 
+/**
+ * Where the admin was in the list (search, filter, ticked guests, the one-by-one queue, the last guest messaged, scroll).
+ * Kept in this browser, so going to WhatsApp or Messages and coming back, even after the phone reloaded the
+ * page, carries on at the same guest. Forgotten after 12 hours.
+ */
+type Queue = { ids: string[]; i: number; channel: 'whatsapp' | 'phoneSms'; paused?: boolean };
+type Saved = { at: number; filter: Filter; query: string; selected: string[]; queue: Queue | null; lastId: string | null; scrollY: number };
+const SAVED_FOR = 12 * 60 * 60 * 1000;
+const storeKey = (me: string) => `guest-list:${me}`;
+function readSaved(me: string): Saved | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(storeKey(me)) || 'null') as Saved | null;
+    return s && Date.now() - s.at < SAVED_FOR ? s : null;
+  } catch { return null; }
+}
+
 function WhatsAppIcon() {
   return (
     <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
@@ -60,7 +76,10 @@ export default function GuestTable({
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<string | null>(null);
-  const [queue, setQueue] = useState<{ ids: string[]; i: number; channel: 'whatsapp' | 'phoneSms' } | null>(null);
+  const [queue, setQueue] = useState<Queue | null>(null);
+  const [lastId, setLastId] = useState<string | null>(null);
+  const restored = useRef(false);
+  const scrollY = useRef(0);
   const [smsBusy, setSmsBusy] = useState<{ done: number; total: number } | null>(null);
 
   useEffect(() => {
@@ -68,6 +87,59 @@ export default function GuestTable({
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // come back to where the admin was (runs once, after the list is on screen)
+  useEffect(() => {
+    if (restored.current || !rows.length) return;
+    restored.current = true;
+    const s = readSaved(me);
+    if (!s) return;
+    const ids = new Set(rows.map((g) => g.id));
+    // a filter in the address (e.g. a number clicked on the overview) wins over the saved one
+    if (!new URL(window.location.href).searchParams.has('filter') && FILTERS.some((f) => f.key === s.filter)) setFilter(s.filter);
+    setQuery(s.query || '');
+    setSelected(new Set(s.selected.filter((id) => ids.has(id))));
+    if (s.queue && s.queue.ids.length) setQueue(s.queue);
+    if (s.lastId && ids.has(s.lastId)) setLastId(s.lastId);
+    scrollY.current = s.scrollY || 0;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const row = s.lastId ? document.getElementById('guest-' + s.lastId) : null;
+      if (row) row.scrollIntoView({ block: 'center' }); else window.scrollTo(0, scrollY.current);
+    }));
+  }, [rows, me]);
+
+  // remember it whenever something changes, and the scroll position as the admin scrolls or leaves
+  useEffect(() => {
+    if (!restored.current) return;
+    const save = () => {
+      try {
+        localStorage.setItem(storeKey(me), JSON.stringify({ at: Date.now(), filter, query, selected: [...selected], queue, lastId, scrollY: scrollY.current } satisfies Saved));
+      } catch { /* private mode or storage full: just don't remember */ }
+    };
+    save();
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => { scrollY.current = window.scrollY; clearTimeout(t); t = setTimeout(save, 300); };
+    const onHide = () => { if (document.visibilityState === 'hidden') { scrollY.current = window.scrollY; save(); } };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', save);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [me, filter, query, selected, queue, lastId]);
+
+  function goToLast() {
+    if (!lastId) return;
+    let row = document.getElementById('guest-' + lastId);
+    if (!row) { setFilter('all'); setQuery(''); } // hidden by the filter or search: show everyone, then jump
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      row = document.getElementById('guest-' + lastId);
+      row?.scrollIntoView({ block: 'center' });
+    }));
+  }
 
   // keep the address bar in step with the filter, so a refresh keeps it
   useEffect(() => {
@@ -106,6 +178,7 @@ export default function GuestTable({
     update: (rs, g) => patchRows(rs, g.id, { whatsapp: { at: new Date().toISOString(), byName: me } }),
     onError: setToast,
   });
+  const sendPhoneSms = (g: GuestRow) => { setLastId(g.id); markPhoneSms.mutate(g); };
   const markPhoneSms = useGuestMutation({
     action: (g: GuestRow) => markPhoneSmsSentAction(g.id),
     update: (rs, g) => patchRows(rs, g.id, { phoneSms: { at: new Date().toISOString(), byName: me } }),
@@ -130,6 +203,7 @@ export default function GuestTable({
   }
 
   async function openWhatsApp(g: GuestRow) {
+    setLastId(g.id);
     window.open(waUrl(g), '_blank', 'noopener');
     markWhatsapp.mutate(g);
   }
@@ -149,6 +223,7 @@ export default function GuestTable({
   async function sendSms(all: GuestRow[]) {
     const list = withPhone(all);
     if (!list.length) return;
+    setLastId(list[list.length - 1].id);
     const cost = list.length === 1 ? `Send the SMS invitation to ${list[0].name} (${list[0].phoneDisplay})?` : `Send the SMS invitation to ${list.length} guests?`;
     const resend = list.filter((g) => g.sms?.status === 'sent' || g.sms?.status === 'delivered').length;
     if (!confirm(cost + (resend ? `\n\n${resend} of them already received an SMS and will get another one.` : '') + '\n\nEach SMS is charged by the SMS provider.')) return;
@@ -248,6 +323,19 @@ export default function GuestTable({
           <button className="btn btn-sm" onClick={downloadCsv} disabled={!visible.length}><Icon name="download" /> CSV</button>
           {isSuper && <button className="btn btn-sm btn-danger" disabled={!selected.size} onClick={deleteSelected}><Icon name="trash" /> Delete</button>}
           {selected.size > 0 && <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>Clear</button>}
+          {lastId && byId.get(lastId) && (
+            <button className="btn btn-sm btn-ghost ml-auto" onClick={goToLast} title="Scroll back to the last guest you sent to">
+              <Icon name="arrowLeft" /> Back to {byId.get(lastId)!.name}
+            </button>
+          )}
+          {queue?.paused && (
+            <span className="flex items-center gap-1">
+              <button className="btn btn-sm btn-primary" onClick={() => setQueue({ ...queue, paused: false })} title="Carry on with the guests you were sending to">
+                Continue {queue.channel === 'phoneSms' ? 'SMS' : 'WhatsApp'}: guest {Math.min(queue.i + 1, queue.ids.length)} of {queue.ids.length}
+              </button>
+              <button className="btn btn-sm btn-ghost px-2" onClick={() => setQueue(null)} aria-label="End this sending round" title="End this sending round">✕</button>
+            </span>
+          )}
         </div>
 
         {visible.length === 0 ? (
@@ -264,11 +352,12 @@ export default function GuestTable({
         ) : (
           <ul className="divide">
             {visible.map((g) => (
-              <li key={g.id} className="guest-row flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3" style={selected.has(g.id) ? { background: '#FAFAFA' } : undefined}>
+              <li key={g.id} id={'guest-' + g.id} className="guest-row flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 scroll-mt-32"
+                style={g.id === lastId ? { background: '#FFFBEB', boxShadow: 'inset 3px 0 0 #F59E0B' } : selected.has(g.id) ? { background: '#FAFAFA' } : undefined}>
                 <input type="checkbox" className="w-4 h-4" checked={selected.has(g.id)} onChange={() => toggle(g.id)} aria-label={`Select ${g.name}`} />
                 <div className="flex-1 min-w-[12rem]">
                   <p className="font-medium leading-snug">
-                    {g.name} <span className="subtle text-xs font-normal ml-1">{g.seats} {g.seats === 1 ? 'seat' : 'seats'}</span>
+                    {g.name} {g.id === lastId && <span className="chip chip-warn ml-1 align-middle">Last sent</span>} <span className="subtle text-xs font-normal ml-1">{g.seats} {g.seats === 1 ? 'seat' : 'seats'}</span>
                   </p>
                   {g.phone && <p className="muted text-[13px] tabular-nums">{g.phoneDisplay}</p>}
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -311,7 +400,7 @@ export default function GuestTable({
                   {g.phone && <button className="btn btn-sm btn-wa" onClick={() => openWhatsApp(g)} title={`Open WhatsApp with the invitation for ${g.name}`}>
                     <WhatsAppIcon /> WhatsApp
                   </button>}
-                  {g.phone && <a className="btn btn-sm" href={smsUrl(g)} onClick={() => markPhoneSms.mutate(g)} title={`Open your phone’s Messages app with the invitation for ${g.name}`}><Icon name="phone" /> SMS (phone)</a>}
+                  {g.phone && <a className="btn btn-sm" href={smsUrl(g)} onClick={() => sendPhoneSms(g)} title={`Open your phone’s Messages app with the invitation for ${g.name}`}><Icon name="phone" /> SMS (phone)</a>}
                   {smsReady && g.phone && <button className="btn btn-sm" disabled={!!smsBusy} onClick={() => sendSms([g])} title="Sent automatically by Africa’s Talking"><Icon name="message" /> SMS (Africa’s Talking)</button>}
                   <button className="btn btn-sm" onClick={() => copy(g.url)} title={g.url}><Icon name="copy" /> Copy link</button>
                   <a className="btn btn-sm px-2" href={g.path} target="_blank" rel="noopener" title="View invitation" aria-label={`View the invitation for ${g.name}`}><Icon name="external" /></a>
@@ -325,7 +414,7 @@ export default function GuestTable({
       </div>
 
       {/* one-by-one sender for the selected guests */}
-      {queue && (
+      {queue && !queue.paused && (
         <div className="fixed inset-0 z-50 grid place-items-center p-4" style={{ background: 'rgba(24,24,27,.4)' }} role="dialog" aria-modal="true" aria-labelledby="wa-title">
           <div className="panel w-full max-w-md p-5" style={{ boxShadow: '0 24px 64px rgba(0,0,0,.18)', borderColor: 'var(--line-strong)' }}>
             {current ? (
@@ -345,7 +434,7 @@ export default function GuestTable({
                 )}
                 <div className="flex flex-wrap gap-2 mt-4">
                   {viaPhone ? (
-                    <a className="btn btn-primary flex-1" autoFocus href={smsUrl(current)} onClick={() => { markPhoneSms.mutate(current); nextInQueue(); }}>
+                    <a className="btn btn-primary flex-1" autoFocus href={smsUrl(current)} onClick={() => { sendPhoneSms(current); nextInQueue(); }}>
                       <Icon name="phone" /> Open Messages
                     </a>
                   ) : (
@@ -354,7 +443,7 @@ export default function GuestTable({
                     </button>
                   )}
                   <button className="btn" onClick={nextInQueue}>Skip</button>
-                  <button className="btn" onClick={() => setQueue(null)}>Stop</button>
+                  <button className="btn" onClick={() => setQueue({ ...queue, paused: true })} title="Close this; carry on later with Continue">Pause</button>
                 </div>
               </>
             ) : (
