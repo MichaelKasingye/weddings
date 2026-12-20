@@ -62,6 +62,7 @@ Before anything is saved, you see a preview with bad numbers and duplicates mark
 ## Sending
 
 - **WhatsApp:** each guest's *WhatsApp* button opens WhatsApp with their number and the message ready, and the admin presses send. *Send on WhatsApp* for ticked guests goes through them one by one. The guest is then marked "sent".
+- **SMS from my phone:** each guest's *SMS (phone)* button, or *SMS from my phone* for ticked guests, opens the phone's own Messages app with the number and message ready; the admin presses send (own airtime, no sender name needed). Open the dashboard on the phone for this. The guest is then marked "SMS from phone".
 - **SMS (Africa's Talking):**
   1. Set `AT_USERNAME`, `AT_API_KEY` and, once approved, `AT_SENDER_ID`.
   2. Switch SMS on in Settings. Tick guests and press *Send SMS*.

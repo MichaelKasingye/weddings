@@ -4,7 +4,7 @@ import { col } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
 import { when } from '@/lib/format';
 
-const SENT = { $or: [{ whatsapp: { $ne: null } }, { 'sms.status': { $in: ['sent', 'delivered'] } }] };
+const SENT = { $or: [{ whatsapp: { $ne: null } }, { phoneSms: { $ne: null } }, { 'sms.status': { $in: ['sent', 'delivered'] } }] };
 
 export default async function Overview() {
   const user = await requireUser();

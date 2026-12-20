@@ -150,14 +150,23 @@ export async function importGuestsAction(rows: ImportRow[]): Promise<ImportResul
 
 /** Called when an admin opens WhatsApp for a guest: the guest counts as sent. */
 export async function markWhatsappSentAction(id: string): Promise<Result<{ at: string; byName: string }>> {
+  return markSent(id, 'whatsapp');
+}
+
+/** Called when an admin opens their phone's Messages app with the SMS for a guest. */
+export async function markPhoneSmsSentAction(id: string): Promise<Result<{ at: string; byName: string }>> {
+  return markSent(id, 'phoneSms');
+}
+
+async function markSent(id: string, channel: 'whatsapp' | 'phoneSms'): Promise<Result<{ at: string; byName: string }>> {
   try {
     const user = await assertUser();
     const _id = oid(id);
     if (!_id) return { ok: false, error: 'Guest not found.' };
     const at = new Date();
-    const res = await (await col('guests')).findOneAndUpdate({ _id }, { $set: { whatsapp: { at, by: user._id, byName: user.username } } }, { projection: { name: 1 } });
+    const res = await (await col('guests')).findOneAndUpdate({ _id }, { $set: { [channel]: { at, by: user._id, byName: user.username } } }, { projection: { name: 1 } });
     if (!res) return { ok: false, error: 'Guest not found.' };
-    await logActivity(user, 'Sent an invitation on WhatsApp', { guest: res.name });
+    await logActivity(user, channel === 'whatsapp' ? 'Sent an invitation on WhatsApp' : 'Sent an invitation by SMS from their phone', { guest: res.name });
     refresh();
     return { ok: true, at: at.toISOString(), byName: user.username };
   } catch (e) {
@@ -166,14 +175,16 @@ export async function markWhatsappSentAction(id: string): Promise<Result<{ at: s
 }
 
 /** Undo "sent" (e.g. WhatsApp was opened but the message wasn't actually sent). */
-export async function clearSentAction(id: string, channel: 'whatsapp' | 'sms'): Promise<Result> {
+const SEND_CHANNEL_LABEL = { whatsapp: 'WhatsApp', sms: 'SMS (Africa’s Talking)', phoneSms: 'SMS from phone' } as const;
+export async function clearSentAction(id: string, channel: keyof typeof SEND_CHANNEL_LABEL): Promise<Result> {
+  if (!Object.hasOwn(SEND_CHANNEL_LABEL, channel)) return { ok: false, error: 'Unknown channel.' };
   try {
     const user = await assertUser();
     const _id = oid(id);
     if (!_id) return { ok: false, error: 'Guest not found.' };
     const res = await (await col('guests')).findOneAndUpdate({ _id }, { $set: { [channel]: null } }, { projection: { name: 1 } });
     if (!res) return { ok: false, error: 'Guest not found.' };
-    await logActivity(user, `Marked ${channel === 'sms' ? 'SMS' : 'WhatsApp'} as not sent`, { guest: res.name });
+    await logActivity(user, `Marked ${SEND_CHANNEL_LABEL[channel]} as not sent`, { guest: res.name });
     refresh();
     return { ok: true };
   } catch (e) {

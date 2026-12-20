@@ -64,7 +64,8 @@ export type GuestDoc = {
   createdBy: ObjectId;
   updatedAt: Date;
   whatsapp?: SendRecord | null;
-  sms?: SmsRecord | null;
+  sms?: SmsRecord | null; // sent by Africa's Talking
+  phoneSms?: SendRecord | null; // opened in the admin's own phone's Messages app
   /** "Viewed": the invitation loaded on the guest's screen (counted from the browser, see /api/open) */
   opens?: { count: number; firstAt: Date; lastAt: Date } | null;
   /** the invitation downloaded as a PDF (see /i/<link>/pdf) */
