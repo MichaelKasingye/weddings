@@ -121,6 +121,17 @@ export const DEFAULT_SETTINGS = {
 /** Max RSVP contacts: two rows fit on the poster's RSVP bar. */
 export const MAX_RSVP_CONTACTS = 2;
 
+/** The titles offered when adding a guest by hand. Add a line here to offer another one. */
+export const GUEST_TITLES = ['Mr.', 'Mrs.', 'Mr. & Mrs.', 'Miss', 'Ms.', 'Dr.', 'Muk.', 'Mayor', 'Captain', 'Duchess'];
+
+/** "Mr." + "John Doe" → "Mr. John Doe". A title already typed in the name isn't added twice. */
+export function withTitle(title: string, name: string): string {
+  const n = name.trim();
+  if (!n || !GUEST_TITLES.includes(title)) return n;
+  const plain = (s: string) => s.toLowerCase().replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
+  return (plain(n) + ' ').startsWith(plain(title) + ' ') ? n : `${title} ${n}`;
+}
+
 /** "Mr & Mrs …" / "Mr. and Mrs. …" → 2 seats, otherwise 1. */
 export function defaultSeats(name: string): number {
   return /\bmr\.?\s*(&|and|\+)\s*mrs\b/i.test(name) ? 2 : 1;

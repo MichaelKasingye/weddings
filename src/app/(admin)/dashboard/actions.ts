@@ -10,7 +10,7 @@ import { normalizePhone } from '@/lib/phone';
 import { appUrl, getSettings } from '@/lib/settings';
 import { sendSms, smsConfig } from '@/lib/sms';
 import { INVITE_HOURS } from '@/lib/invites';
-import { defaultSeats, MAX_RSVP_CONTACTS } from '@/lib/wedding';
+import { defaultSeats, MAX_RSVP_CONTACTS, withTitle } from '@/lib/wedding';
 import { classifyDbError } from '@/lib/db-errors';
 
 type FormState = { error?: string; ok?: string } | undefined;
@@ -44,7 +44,7 @@ async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unkn
 export async function addGuestAction(_: FormState, form: FormData): Promise<FormState> {
   try {
     const user = await assertUser('super');
-    const built = await buildGuest(user, { name: form.get('name'), phone: form.get('phone'), seats: form.get('seats') });
+    const built = await buildGuest(user, { name: withTitle(String(form.get('title') || ''), String(form.get('name') || '')), phone: form.get('phone'), seats: form.get('seats') });
     if (!built.ok) return { error: built.error };
     await (await col('guests')).insertOne(built.guest);
     await logActivity(user, 'Added a guest', { guest: built.guest.name });

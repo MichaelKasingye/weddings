@@ -13,7 +13,7 @@ export default async function NewGuestPage() {
       <h1>Add a guest</h1>
       <section className="panel p-5">
         <ActionForm action={addGuestAction} resetOnSuccess>
-          <GuestFields />
+          <GuestFields withTitles />
           <SubmitButton>Add guest</SubmitButton>
         </ActionForm>
       </section>

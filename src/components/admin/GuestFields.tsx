@@ -1,11 +1,22 @@
-/** Name / phone / seats inputs, shared by "Add guest" and "Edit guest". */
-export default function GuestFields({ name = '', phone = '', seats }: { name?: string; phone?: string; seats?: number }) {
+import { GUEST_TITLES } from '@/lib/wedding';
+
+/** Name / phone / seats inputs, shared by "Add guest" (with a title list) and "Edit guest" (the title is part of the name). */
+export default function GuestFields({ name = '', phone = '', seats, withTitles = false }: { name?: string; phone?: string; seats?: number; withTitles?: boolean }) {
   return (
     <>
+      {withTitles && (
+        <div>
+          <label className="label" htmlFor="title">Title</label>
+          <select className="input" id="title" name="title" defaultValue="">
+            <option value="">No title</option>
+            {GUEST_TITLES.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </div>
+      )}
       <div>
         <label className="label" htmlFor="name">Name on the invitation</label>
-        <input className="input" id="name" name="name" defaultValue={name} required maxLength={80} placeholder="e.g. Mr. & Mrs. John Doe" />
-        <p className="muted text-xs mt-1">Shown exactly as typed on the guest bar of the invitation.</p>
+        <input className="input" id="name" name="name" defaultValue={name} required maxLength={80} placeholder={withTitles ? 'e.g. John Doe' : 'e.g. Mr. & Mrs. John Doe'} />
+        <p className="muted text-xs mt-1">{withTitles ? 'Shown on the invitation after the title. For a title not in the list, choose “No title” and type it here.' : 'Shown exactly as typed on the guest bar of the invitation.'}</p>
       </div>
       <div>
         <label className="label" htmlFor="phone">Phone (WhatsApp)</label>
