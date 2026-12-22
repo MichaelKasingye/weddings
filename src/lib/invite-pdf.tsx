@@ -25,6 +25,13 @@ const SHADOW_MARGIN = 12; // room around the RSVP bar for the text shadows
 
 const OG = join(process.cwd(), 'src/og');
 
+let blankPoster: Promise<Buffer> | undefined;
+/** src/og/poster-blank.jpg: the poster with the blank bar (“Mr./Mrs./Ms./Dr. ……”), also made by tools/pdf-snapshot.mjs. */
+function loadBlankPoster(): Promise<Buffer> {
+  blankPoster ??= readFile(join(OG, 'poster-blank.jpg')).catch((e) => { blankPoster = undefined; throw e; });
+  return blankPoster;
+}
+
 type Assets = { poster: Buffer; greatVibes: Buffer; poppins500: Buffer; poppins600: Buffer; poppins700: Buffer };
 let assets: Promise<Assets> | undefined;
 function loadAssets(): Promise<Assets> {
@@ -127,19 +134,19 @@ function RsvpBar({ contacts }: { contacts: RsvpContact[] }) {
   );
 }
 
-/** Builds the PDF for one guest. */
-export async function invitationPdf(guest: { name: string; seats: number }, contacts: RsvpContact[]): Promise<Uint8Array> {
-  const a = await loadAssets();
-  const countLabel = C.guest.countLabel.replace('{n}', String(guest.seats));
+/** Builds the PDF for one guest, or the blank invitation (no guest: the name bar is left to write on). */
+export async function invitationPdf(guest: { name: string; seats: number } | null, contacts: RsvpContact[]): Promise<Uint8Array> {
+  const [a, background] = await Promise.all([loadAssets(), guest ? null : loadBlankPoster()]);
+  const countLabel = guest ? C.guest.countLabel.replace('{n}', String(guest.seats)) : '';
   const m = SHADOW_MARGIN;
 
   const [guestPng, rsvpPng] = await Promise.all([
-    png(<GuestBar name={guest.name} countLabel={countLabel} size={guestNameSize(guest.name, countLabel, a)} />, GUEST_BAR.w * S, GUEST_BAR.h * S, a),
+    guest ? png(<GuestBar name={guest.name} countLabel={countLabel} size={guestNameSize(guest.name, countLabel, a)} />, GUEST_BAR.w * S, GUEST_BAR.h * S, a) : null,
     contacts.length ? png(<RsvpBar contacts={contacts} />, (RSVP_BAR.w + 2 * m) * S, (RSVP_BAR.h + 2 * m) * S, a) : null,
   ]);
 
   const doc = await PDFDocument.create();
-  doc.setTitle(`Wedding invitation · ${guest.name}`);
+  doc.setTitle(guest ? `Wedding invitation · ${guest.name}` : `Wedding invitation · ${C.couple.short}`);
   doc.setSubject(`The wedding of ${C.couple.groom} & ${C.couple.bride}`);
   doc.setAuthor(C.couple.short);
   doc.setCreator(`${C.couple.short} · Wedding`);
@@ -148,8 +155,8 @@ export async function invitationPdf(guest: { name: string; seats: number }, cont
   // PDF coordinates start at the bottom-left corner; poster units at the top-left
   const place = (x: number, y: number, w: number, h: number) => ({ x: x * PT, y: (H - y - h) * PT, width: w * PT, height: h * PT });
 
-  page.drawImage(await doc.embedJpg(a.poster), place(0, 0, W, H));
-  page.drawImage(await doc.embedPng(guestPng), place(GUEST_BAR.x, GUEST_BAR.y, GUEST_BAR.w, GUEST_BAR.h));
+  page.drawImage(await doc.embedJpg(background ?? a.poster), place(0, 0, W, H));
+  if (guestPng) page.drawImage(await doc.embedPng(guestPng), place(GUEST_BAR.x, GUEST_BAR.y, GUEST_BAR.w, GUEST_BAR.h));
   if (rsvpPng) page.drawImage(await doc.embedPng(rsvpPng), place(RSVP_BAR.x - m, RSVP_BAR.y - m, RSVP_BAR.w + 2 * m, RSVP_BAR.h + 2 * m));
 
   return doc.save();

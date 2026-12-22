@@ -25,6 +25,7 @@ const v = (o: V): CSSProperties => {
   return s as CSSProperties;
 };
 
+/** An empty name gives the blank invitation: the bar shows “Mr./Mrs./Ms./Dr. ……” to write a name on. */
 export type PosterGuest = { name: string; seats: number; code: string; pdfUrl: string };
 
 export default function Poster({ guest, rsvpContacts, track }: { guest: PosterGuest; rsvpContacts: RsvpContact[]; track: boolean }) {
@@ -48,7 +49,7 @@ export default function Poster({ guest, rsvpContacts, track }: { guest: PosterGu
       {/* Welcome banner */}
       <div className="welcome" id="welcome" role="status" aria-live="polite" hidden>
         <div className="welcome-card">
-          <p className="welcome-title" id="welcomeTitle">Dear {guest.name},</p>
+          <p className="welcome-title" id="welcomeTitle">{guest.name ? `Dear ${guest.name},` : 'Dear Guest,'}</p>
           <p className="welcome-sub" id="welcomeSub">{C.guest.message}</p>
         </div>
       </div>
@@ -80,7 +81,7 @@ export default function Poster({ guest, rsvpContacts, track }: { guest: PosterGu
 
             <p className="tx c script-line" style={v({ x: 533, y: 634, fs: 27 })} data-maxw="560">{C.inviteLine}</p>
             {/* the guest's name on the cream bar */}
-            <div className="pos guest-bar has-name" style={v({ x: 178, y: 670, w: 724, h: 64 })} id="guest">
+            <div className={'pos guest-bar' + (guest.name ? ' has-name' : '')} style={v({ x: 178, y: 670, w: 724, h: 64 })} id="guest">
               <span className="guest-label">{C.guest.label}</span><span className="guest-dots" aria-hidden="true" />
               <span className="guest-name" id="guestName">{guest.name}</span>
               <span className="guest-count" id="guestCount">{C.guest.countLabel.replace('{n}', String(guest.seats))}</span>

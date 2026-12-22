@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GuestRow } from '@/lib/guests';
 import Icon from './Icon';
 import { when } from '@/lib/format';
-import { clearSentAction, deleteGuestsAction, markPhoneSmsSentAction, markWhatsappSentAction, sendSmsAction } from '@/app/(admin)/dashboard/actions';
+import { clearSentAction, deleteGuestsAction, resetStatusAction, type ResetWhat, markPhoneSmsSentAction, markWhatsappSentAction, sendSmsAction } from '@/app/(admin)/dashboard/actions';
 import { useGuestMutation, useGuests, useSetGuests } from '@/lib/queries';
 
 export type Filter = 'all' | 'unsent' | 'sent' | 'viewed' | 'unviewed' | 'pdf' | 'nophone';
@@ -27,9 +27,10 @@ const matches = (g: GuestRow, f: Filter) =>
   f === 'all' ? true : f === 'unsent' ? !isSent(g) : f === 'sent' ? isSent(g) : f === 'viewed' ? !!g.opens : f === 'pdf' ? !!g.pdf : f === 'nophone' ? !g.phone : isSent(g) && !g.opens;
 const times = (n: number) => `${n}×`;
 
-const waUrl = (g: GuestRow) => `https://wa.me/${g.phone.replace(/\D/g, '')}?text=${encodeURIComponent(g.whatsappText)}`;
+/** `to` picks the number: the guest's first one unless given. */
+const waUrl = (g: GuestRow, to = g.phone) => `https://wa.me/${to.replace(/\D/g, '')}?text=${encodeURIComponent(g.whatsappText)}`;
 /** Opens the phone's own Messages app with the number and text filled in ("?&body=" works on both Android and iPhone). */
-const smsUrl = (g: GuestRow) => `sms:${g.phone}?&body=${encodeURIComponent(g.smsText)}`;
+const smsUrl = (g: GuestRow, to = g.phone) => `sms:${to}?&body=${encodeURIComponent(g.smsText)}`;
 /** How many SMS a text costs: 160 characters fit in one, longer ones are split into parts of 153. */
 const smsParts = (t: string) => (t.length <= 160 ? 1 : Math.ceil(t.length / 153));
 
@@ -81,6 +82,8 @@ export default function GuestTable({
   const restored = useRef(false);
   const scrollY = useRef(0);
   const [smsBusy, setSmsBusy] = useState<{ done: number; total: number } | null>(null);
+  /** guests in the "Reset status" dialog */
+  const [resetFor, setResetFor] = useState<GuestRow[] | null>(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -152,7 +155,7 @@ export default function GuestTable({
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const qDigits = q.replace(/\D/g, '');
-    return rows.filter((g) => matches(g, filter) && (!q || g.name.toLowerCase().includes(q) || (qDigits.length >= 3 && (g.phone.includes(qDigits.replace(/^0/, '')) || (g.phoneRaw ?? '').replace(/\D/g, '').includes(qDigits)))));
+    return rows.filter((g) => matches(g, filter) && (!q || g.name.toLowerCase().includes(q) || (qDigits.length >= 3 && (g.phone.includes(qDigits.replace(/^0/, '')) || (!!g.phone2 && g.phone2.includes(qDigits.replace(/^0/, ''))) || (g.phoneRaw ?? '').replace(/\D/g, '').includes(qDigits)))));
   }, [rows, filter, query]);
   const byId = useMemo(() => new Map(rows.map((g) => [g.id, g])), [rows]);
 
@@ -189,6 +192,25 @@ export default function GuestTable({
     update: (rs, { g, channel }) => patchRows(rs, g.id, { [channel]: null }),
     onError: setToast,
   });
+  const resetStatus = useGuestMutation({
+    action: ({ ids, what }: { ids: string[]; what: ResetWhat }) => resetStatusAction(ids, what),
+    update: (rs, { ids, what }) => {
+      const p: Partial<GuestRow> = {
+        ...(what !== 'viewed' ? { whatsapp: null, sms: null, phoneSms: null } : {}),
+        ...(what !== 'sent' ? { opens: null, pdf: null } : {}),
+      };
+      const set = new Set(ids);
+      return rs.map((g) => (set.has(g.id) ? { ...g, ...p } : g));
+    },
+    onSuccess: (r, { what }) => setToast(`${r.reset} guest(s) marked as ${what === 'sent' ? 'not sent' : what === 'viewed' ? 'not viewed' : 'not sent and not viewed'}`),
+    onError: setToast,
+  });
+  function doReset(what: ResetWhat) {
+    if (!resetFor?.length) return;
+    resetStatus.mutate({ ids: resetFor.map((g) => g.id), what });
+    if (resetFor.length > 1) setSelected(new Set());
+    setResetFor(null);
+  }
   const deleteGuests = useGuestMutation({
     action: (ids: string[]) => deleteGuestsAction(ids),
     update: (rs, ids) => rs.filter((g) => !ids.includes(g.id)),
@@ -202,9 +224,9 @@ export default function GuestTable({
     catch { window.prompt('Copy this:', text); }
   }
 
-  async function openWhatsApp(g: GuestRow) {
+  async function openWhatsApp(g: GuestRow, to = g.phone) {
     setLastId(g.id);
-    window.open(waUrl(g), '_blank', 'noopener');
+    window.open(waUrl(g, to), '_blank', 'noopener');
     markWhatsapp.mutate(g);
   }
 
@@ -260,9 +282,9 @@ export default function GuestTable({
   function downloadCsv() {
     const list = selectedRows.length ? selectedRows : visible;
     const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-    const lines = [['Name', 'Phone', 'Seats', 'Link', 'WhatsApp sent', 'SMS from phone', 'SMS (Africa’s Talking)', 'Views', 'Last viewed', 'PDF downloads', 'Last download'].map(esc).join(',')]
+    const lines = [['Name', 'Phone', 'Phone 2', 'Seats', 'Link', 'WhatsApp sent', 'SMS from phone', 'SMS (Africa’s Talking)', 'Views', 'Last viewed', 'PDF downloads', 'Last download'].map(esc).join(',')]
       .concat(list.map((g) => [
-        g.name, g.phoneDisplay || g.phoneRaw || '', g.seats, g.url, g.whatsapp ? when(g.whatsapp.at) : '', g.phoneSms ? when(g.phoneSms.at) : '', g.sms ? g.sms.status : '',
+        g.name, g.phoneDisplay || g.phoneRaw || '', g.phone2Display, g.seats, g.url, g.whatsapp ? when(g.whatsapp.at) : '', g.phoneSms ? when(g.phoneSms.at) : '', g.sms ? g.sms.status : '',
         g.opens?.count ?? 0, g.opens ? when(g.opens.lastAt) : '', g.pdf?.count ?? 0, g.pdf ? when(g.pdf.lastAt) : '',
       ].map(esc).join(',')));
     const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -320,6 +342,9 @@ export default function GuestTable({
               <Icon name="message" /> {smsBusy ? `Sending ${smsBusy.done}/${smsBusy.total}…` : 'SMS via Africa’s Talking'}
             </button>
           )}
+          <button className="btn btn-sm" disabled={!selected.size} onClick={() => setResetFor(selectedRows)} title="Mark the selected guests as not sent or not viewed">
+            <Icon name="reset" /> Reset status
+          </button>
           <button className="btn btn-sm" onClick={downloadCsv} disabled={!visible.length}><Icon name="download" /> CSV</button>
           {isSuper && <button className="btn btn-sm btn-danger" disabled={!selected.size} onClick={deleteSelected}><Icon name="trash" /> Delete</button>}
           {selected.size > 0 && <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>Clear</button>}
@@ -359,7 +384,7 @@ export default function GuestTable({
                   <p className="font-medium leading-snug">
                     {g.name} {g.id === lastId && <span className="chip chip-warn ml-1 align-middle">Last sent</span>} <span className="subtle text-xs font-normal ml-1">{g.seats} {g.seats === 1 ? 'seat' : 'seats'}</span>
                   </p>
-                  {g.phone && <p className="muted text-[13px] tabular-nums">{g.phoneDisplay}</p>}
+                  {g.phone && <p className="muted text-[13px] tabular-nums">{g.phoneDisplay}{g.phone2 && <> · {g.phone2Display}</>}</p>}
                   <div className="flex flex-wrap gap-1.5 mt-1.5">
                     {!g.phone && <span className="chip chip-bad"><span className="dot" />{g.phoneRaw ? `Check phone number: ${g.phoneRaw}` : 'No phone number'}</span>}
                     {g.whatsapp && (
@@ -401,9 +426,19 @@ export default function GuestTable({
                     <WhatsAppIcon /> WhatsApp
                   </button>}
                   {g.phone && <a className="btn btn-sm" href={smsUrl(g)} onClick={() => sendPhoneSms(g)} title={`Open your phone’s Messages app with the invitation for ${g.name}`}><Icon name="phone" /> SMS (phone)</a>}
+                  {g.phone2 && (
+                    <span className="inline-flex items-center gap-1 rounded-md border px-1 py-0.5" style={{ borderColor: 'var(--line)' }} title={`Second number: ${g.phone2Display}`}>
+                      <span className="subtle text-[11px] px-1">2nd</span>
+                      <button className="btn btn-sm btn-wa px-2" onClick={() => openWhatsApp(g, g.phone2)} aria-label={`WhatsApp ${g.name} on ${g.phone2Display}`} title={`WhatsApp on ${g.phone2Display}`}><WhatsAppIcon /></button>
+                      <a className="btn btn-sm px-2" href={smsUrl(g, g.phone2)} onClick={() => sendPhoneSms(g)} aria-label={`SMS ${g.name} on ${g.phone2Display} from your phone`} title={`SMS from your phone to ${g.phone2Display}`}><Icon name="phone" /></a>
+                    </span>
+                  )}
                   {smsReady && g.phone && <button className="btn btn-sm" disabled={!!smsBusy} onClick={() => sendSms([g])} title="Sent automatically by Africa’s Talking"><Icon name="message" /> SMS (Africa’s Talking)</button>}
                   <button className="btn btn-sm" onClick={() => copy(g.url)} title={g.url}><Icon name="copy" /> Copy link</button>
                   <a className="btn btn-sm px-2" href={g.path} target="_blank" rel="noopener" title="View invitation" aria-label={`View the invitation for ${g.name}`}><Icon name="external" /></a>
+                  {(isSent(g) || g.sms || (isSuper && (g.opens || g.pdf))) && (
+                    <button className="btn btn-sm px-2" onClick={() => setResetFor([g])} title="Reset status: not sent / not viewed" aria-label={`Reset the status of ${g.name}`}><Icon name="reset" /></button>
+                  )}
                   <Link className="btn btn-sm px-2" href={`/dashboard/guests/${g.id}/history`} title="History: views and PDF downloads" aria-label={`History for ${g.name}`}><Icon name="eye" /></Link>
                   {isSuper && <Link className="btn btn-sm px-2" href={`/dashboard/guests/${g.id}`} title="Edit" aria-label={`Edit ${g.name}`}><Icon name="pencil" /></Link>}
                 </div>
@@ -421,7 +456,7 @@ export default function GuestTable({
               <>
                 <p className="subtle text-xs font-medium">Guest {queue.i + 1} of {queue.ids.length}</p>
                 <h2 id="wa-title" className="text-lg font-semibold mt-1">{current.name}</h2>
-                <p className="muted tabular-nums">{current.phoneDisplay}</p>
+                <p className="muted tabular-nums">{current.phoneDisplay}{current.phone2 && <> · {current.phone2Display}</>}</p>
                 {already && <p className="chip chip-warn mt-2">Already sent {viaPhone ? 'by SMS' : 'on WhatsApp'} {when(already.at)} by {already.byName}</p>}
                 <p className="text-[13px] mt-3 p-3 rounded-md whitespace-pre-wrap border" style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}>{queueText}</p>
                 {viaPhone ? (
@@ -432,17 +467,22 @@ export default function GuestTable({
                 ) : (
                   <p className="subtle text-xs mt-2">WhatsApp opens with this message ready. Press send there, then come back here for the next guest.</p>
                 )}
+                {current.phone2 && <p className="subtle text-xs mt-2">This guest has two numbers: send to one or both, then press Next.</p>}
                 <div className="flex flex-wrap gap-2 mt-4">
-                  {viaPhone ? (
-                    <a className="btn btn-primary flex-1" autoFocus href={smsUrl(current)} onClick={() => { sendPhoneSms(current); nextInQueue(); }}>
-                      <Icon name="phone" /> Open Messages
-                    </a>
-                  ) : (
-                    <button className="btn btn-primary flex-1" autoFocus onClick={async () => { await openWhatsApp(current); nextInQueue(); }}>
-                      <WhatsAppIcon /> Open WhatsApp
-                    </button>
-                  )}
-                  <button className="btn" onClick={nextInQueue}>Skip</button>
+                  {(current.phone2 ? [current.phone, current.phone2] : [current.phone]).map((to, n) => {
+                    const two = !!current.phone2;
+                    const label = two ? (n ? current.phone2Display : current.phoneDisplay) : '';
+                    return viaPhone ? (
+                      <a key={to} className={'btn flex-1 ' + (n ? '' : 'btn-primary')} autoFocus={!n} href={smsUrl(current, to)} onClick={() => { sendPhoneSms(current); if (!two) nextInQueue(); }}>
+                        <Icon name="phone" /> {two ? label : 'Open Messages'}
+                      </a>
+                    ) : (
+                      <button key={to} className={'btn flex-1 ' + (n ? '' : 'btn-primary')} autoFocus={!n} onClick={async () => { await openWhatsApp(current, to); if (!two) nextInQueue(); }}>
+                        <WhatsAppIcon /> {two ? label : 'Open WhatsApp'}
+                      </button>
+                    );
+                  })}
+                  <button className="btn" onClick={nextInQueue}>{current.phone2 ? 'Next' : 'Skip'}</button>
                   <button className="btn" onClick={() => setQueue({ ...queue, paused: true })} title="Close this; carry on later with Continue">Pause</button>
                 </div>
               </>
@@ -453,6 +493,32 @@ export default function GuestTable({
                 <button className="btn btn-primary mt-4 w-full" onClick={() => { setQueue(null); setSelected(new Set()); }}>Close</button>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* put guests back to not sent / not viewed */}
+      {resetFor && (
+        <div className="fixed inset-0 z-50 grid place-items-center p-4" style={{ background: 'rgba(24,24,27,.4)' }} role="dialog" aria-modal="true" aria-labelledby="reset-title" onClick={(e) => { if (e.target === e.currentTarget) setResetFor(null); }}>
+          <div className="panel w-full max-w-md p-5" style={{ boxShadow: '0 24px 64px rgba(0,0,0,.18)', borderColor: 'var(--line-strong)' }}>
+            <h2 id="reset-title" className="text-lg font-semibold">Reset status</h2>
+            <p className="muted mt-1">{resetFor.length === 1 ? resetFor[0].name : `${resetFor.length} selected guests`}</p>
+            <div className="grid gap-2 mt-4">
+              <button className="btn justify-start text-left h-auto py-2 whitespace-normal w-full" autoFocus onClick={() => doReset('sent')}>
+                <span><b>Not sent</b><br /><span className="subtle text-xs font-normal">Clears WhatsApp, SMS from phone and Africa’s Talking SMS, e.g. when the message didn’t go out. Views are kept.</span></span>
+              </button>
+              {isSuper && (
+                <>
+                  <button className="btn justify-start text-left h-auto py-2 whitespace-normal w-full" onClick={() => doReset('viewed')}>
+                    <span><b>Not viewed</b><br /><span className="subtle text-xs font-normal">Clears the views and PDF downloads and deletes their history. “Sent” is kept.</span></span>
+                  </button>
+                  <button className="btn btn-danger justify-start text-left h-auto py-2 whitespace-normal w-full" onClick={() => { if (confirm(`Put ${resetFor.length === 1 ? resetFor[0].name : resetFor.length + ' guests'} back to the start: not sent and not viewed? The view history is deleted.`)) doReset('all'); }}>
+                    <span><b>Back to the start</b><br /><span className="text-xs font-normal opacity-80">Not sent and not viewed, as if just added. The invitation link stays the same.</span></span>
+                  </button>
+                </>
+              )}
+              <button className="btn btn-ghost" onClick={() => setResetFor(null)}>Cancel</button>
+            </div>
           </div>
         </div>
       )}

@@ -47,15 +47,17 @@ Both log that admin out on every device and record the reset in the activity log
 
 Upload an Excel (`.xlsx`) or CSV file (Upload list), or paste the list.
 
-| Name | Phone | Seats |
-|---|---|---|
-| Mr. & Mrs. John Doe | 0772 123456 | 2 |
-| Dr. Sarah Kato | +256 701 234567 | |
+| Name | Phone | Phone 2 | Seats |
+|---|---|---|---|
+| Mr. & Mrs. John Doe | 0772 123456 | 0782 345678 | 2 |
+| Dr. Sarah Kato | +256 701 234567 | | |
 
 - **Name** is shown exactly as written on the invitation. A separate *Title* column (Mr./Mrs./Dr.) is joined onto the name.
-- **Phone** can be written any way. Any country works with + and the country code (+44 7911 123456, or 0044…); a number the phone library doesn't know yet is still kept if it has 8 to 15 digits. Numbers without a country code are read as Ugandan (0772… becomes +256 772…). With two numbers in one cell, the first is used.
+- **Phone** can be written any way. Any country works with + and the country code (+44 7911 123456, or 0044…); a number the phone library doesn't know yet is still kept if it has 8 to 15 digits. Numbers without a country code are read as Ugandan (0772… becomes +256 772…).
+- **Two numbers:** a *Phone 2* column (or both numbers in one cell, "0772 123456 / 0701 234567") gives the guest a second number. The guest list then has WhatsApp and SMS buttons for each; Africa's Talking SMS goes to the first number. Uploading the list again with a second number added fills it in for that guest.
 - **No phone number, or one that can't be read:** the guest is still added and gets a link. The guest list marks them *No phone number* or *Check phone number*, with a button to add it and a *No phone* filter. Uploading the list again with the number filled in completes that guest instead of adding them twice.
 - **Seats** is optional. If it's empty, it's 2 when the name has "Mr. & Mrs.", otherwise 1.
+- **Reset status:** if a message didn't actually go out, press ✕ on its chip, or the ↺ button on the guest (or select several guests → *Reset status*). Choose *Not sent*, *Not viewed* (clears views, PDF downloads and their history; super admins only) or *Back to the start* (both). The invitation link doesn't change. Every reset goes into the activity log.
 
 Before anything is saved, you see a preview with bad numbers and duplicates marked. Uploading again only adds new guests. Renaming a guest keeps their link working: an old link moves to the new name.
 

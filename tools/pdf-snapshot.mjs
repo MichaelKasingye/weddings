@@ -4,7 +4,7 @@
  *
  * It opens a real invitation in Chrome, waits until everything has loaded, hides the parts that differ
  * per guest or can change in Settings (the guest's name and seats, the RSVP names and numbers), and
- * photographs the poster. The PDF route draws those parts back in for each guest (src/lib/invite-pdf.tsx).
+ * photographs the poster, then once more with the blank name bar (for the blank invitation). The PDF route draws those parts back in for each guest (src/lib/invite-pdf.tsx).
  *
  * Run it again whenever the poster's artwork or wording changes:
  *
@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path';
 const require = createRequire(import.meta.url);
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(root, 'src/og/poster-pdf.jpg');
+const OUT_BLANK = join(root, 'src/og/poster-blank.jpg'); // the blank invitation (dashboard → Invitation)
 const SCALE = 1.5; // 1598 × 2397 pixels: sharp on phones, about 1 MB
 
 function loadPlaywright() {
@@ -58,6 +59,11 @@ try {
   if (!box || Math.round(box.width) !== 1065) throw new Error(`The poster is ${box?.width} px wide, expected 1065.`);
   await page.locator('#poster').screenshot({ path: OUT, type: 'jpeg', quality: 85 });
   console.log(`Saved ${OUT}`);
+  // the same poster with the blank bar ("Mr./Mrs./Ms./Dr. ……") instead of a guest's name
+  await page.evaluate(() => document.getElementById('guest')?.classList.remove('has-name'));
+  await page.waitForTimeout(300);
+  await page.locator('#poster').screenshot({ path: OUT_BLANK, type: 'jpeg', quality: 85 });
+  console.log(`Saved ${OUT_BLANK}`);
 } finally {
   await browser.close();
 }

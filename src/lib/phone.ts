@@ -8,11 +8,17 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js';
  *   - Two numbers in one cell ("0772 123456 / 0701 234567"): the first one that works is used.
  */
 export function normalizePhone(raw: string): string | null {
+  return phonesIn(raw)[0] ?? null;
+}
+
+/** Every different number in a cell, in order: "0772 123456 / 0701 234567" → both. */
+export function phonesIn(raw: string): string[] {
+  const out: string[] = [];
   for (const part of String(raw ?? '').split(/[\/,;|&\n]|\bor\b/i)) {
     const phone = normalizeOne(part);
-    if (phone) return phone;
+    if (phone && !out.includes(phone)) out.push(phone);
   }
-  return null;
+  return out;
 }
 
 /** The message to show when normalizePhone gives up. */

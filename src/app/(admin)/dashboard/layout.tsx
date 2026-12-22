@@ -13,6 +13,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       items: [
         { href: '/dashboard', label: 'Overview', icon: 'overview' },
         { href: '/dashboard/guests', label: 'Guests', icon: 'guests' },
+        { href: '/dashboard/invitation', label: 'Invitation', icon: 'eye' },
         ...(isSuper ? [{ href: '/dashboard/upload', label: 'Upload list', icon: 'upload' as const }] : []),
       ],
     },

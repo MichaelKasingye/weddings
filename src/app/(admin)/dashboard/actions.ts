@@ -7,7 +7,7 @@ import { assertUser, checkUsername, endAllSessions, logActivity, MAX_SUPER_ADMIN
 import { checkPasswordStrength, hashPassword, newTempCode, newToken, plainTempCode, sha256, verifyPassword } from '@/lib/crypto';
 import { clear } from '@/lib/ratelimit';
 import { checkGuestName, checkSeats, fillMessage, slugify, uniqueGuestCode } from '@/lib/guests';
-import { normalizePhone, PHONE_HELP } from '@/lib/phone';
+import { normalizePhone, phonesIn, PHONE_HELP } from '@/lib/phone';
 import { guestMatcher } from '@/lib/guest-match';
 import { appUrl, getSettings } from '@/lib/settings';
 import { sendSms, smsConfig } from '@/lib/sms';
@@ -27,13 +27,23 @@ const errMsg = (e: unknown) => { const db = classifyDbError(e); return db ? `${d
    Guests (super admin)
    ===================================================================== */
 
-/** A phone number is optional. With keepUnreadable, one that can't be read is kept in phoneRaw to be corrected later. */
-async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unknown; seats?: unknown }, taken?: Set<string>, keepUnreadable = false): Promise<Result<{ guest: GuestDoc }>> {
+/**
+ * The two phone fields of a form or uploaded row, read: a second number in the first box is moved to the second,
+ * a second box without a first moves up, and the same number twice counts once.
+ */
+function readPhones(phoneIn: unknown, phone2In: unknown): { typed: string; phone: string; typed2: string; phone2: string } {
+  const typed = String(phoneIn ?? '').trim(), typed2 = String(phone2In ?? '').trim();
+  const all = [...phonesIn(typed), ...phonesIn(typed2)].filter((p, i, a) => a.indexOf(p) === i);
+  return { typed, typed2, phone: all[0] ?? '', phone2: all[1] ?? '' };
+}
+
+/** Phone numbers are optional. With keepUnreadable, a first number that can't be read is kept in phoneRaw to be corrected later. */
+async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unknown; phone2?: unknown; seats?: unknown }, taken?: Set<string>, keepUnreadable = false): Promise<Result<{ guest: GuestDoc }>> {
   const n = checkGuestName(String(input.name ?? ''));
   if (!n.ok) return { ok: false, error: n.error };
-  const typed = String(input.phone ?? '').trim();
-  const phone = normalizePhone(typed) ?? '';
-  if (typed && !phone && !keepUnreadable) return { ok: false, error: `“${String(input.phone ?? '')}” can’t be read as a phone number. ${PHONE_HELP}` };
+  const { typed, phone, typed2, phone2 } = readPhones(input.phone, input.phone2);
+  if (typed && !phone && !keepUnreadable) return { ok: false, error: `“${typed}” can’t be read as a phone number. ${PHONE_HELP}` };
+  if (typed2 && !phonesIn(typed2).length && !keepUnreadable) return { ok: false, error: `Second number: “${typed2}” can’t be read as a phone number. ${PHONE_HELP}` };
   const s = checkSeats(input.seats, defaultSeats(n.name));
   if (!s.ok) return { ok: false, error: s.error };
   const now = new Date();
@@ -41,14 +51,14 @@ async function buildGuest(user: CurrentUser, input: { name: unknown; phone: unkn
   taken?.add(code);
   return {
     ok: true,
-    guest: { _id: new ObjectId(), name: n.name, phone, phoneRaw: phone ? null : typed.slice(0, 60) || null, seats: s.seats, code, slug: slugify(n.name), createdAt: now, createdBy: user._id, updatedAt: now, whatsapp: null, sms: null, opens: null },
+    guest: { _id: new ObjectId(), name: n.name, phone, phone2: phone2 || null, phoneRaw: phone ? null : typed.slice(0, 60) || null, seats: s.seats, code, slug: slugify(n.name), createdAt: now, createdBy: user._id, updatedAt: now, whatsapp: null, sms: null, opens: null },
   };
 }
 
 export async function addGuestAction(_: FormState, form: FormData): Promise<FormState> {
   try {
     const user = await assertUser('super');
-    const built = await buildGuest(user, { name: withTitle(String(form.get('title') || ''), String(form.get('name') || '')), phone: form.get('phone'), seats: form.get('seats') });
+    const built = await buildGuest(user, { name: withTitle(String(form.get('title') || ''), String(form.get('name') || '')), phone: form.get('phone'), phone2: form.get('phone2'), seats: form.get('seats') });
     if (!built.ok) return { error: built.error };
     await (await col('guests')).insertOne(built.guest);
     await logActivity(user, 'Added a guest', { guest: built.guest.name });
@@ -67,8 +77,8 @@ export async function updateGuestAction(_: FormState, form: FormData): Promise<F
     const n = checkGuestName(String(form.get('name') || ''));
     if (!n.ok) return { error: n.error };
     const guests = await col('guests');
-    const typed = String(form.get('phone') || '').trim();
-    const phone = normalizePhone(typed) ?? '';
+    const { typed, phone, typed2, phone2 } = readPhones(form.get('phone'), form.get('phone2'));
+    if (typed2 && !phonesIn(typed2).length) return { error: `Second number: “${typed2}” can’t be read as a phone number. ${PHONE_HELP} Or leave it empty.` };
     if (typed && !phone) {
       // an unreadable number from the upload may stay as it is while something else is edited
       const before = await guests.findOne({ _id: id }, { projection: { phoneRaw: 1 } });
@@ -77,7 +87,7 @@ export async function updateGuestAction(_: FormState, form: FormData): Promise<F
     const s = checkSeats(form.get('seats'), defaultSeats(n.name));
     if (!s.ok) return { error: s.error };
     // the link code never changes, so a link already sent keeps working (it moves to the new name)
-    const res = await guests.updateOne({ _id: id }, { $set: { name: n.name, phone, phoneRaw: phone ? null : typed || null, seats: s.seats, slug: slugify(n.name), updatedAt: new Date() } });
+    const res = await guests.updateOne({ _id: id }, { $set: { name: n.name, phone, phone2: phone2 || null, phoneRaw: phone ? null : typed || null, seats: s.seats, slug: slugify(n.name), updatedAt: new Date() } });
     if (!res.matchedCount) return { error: 'Guest not found.' };
     await logActivity(user, 'Edited a guest', { guest: n.name });
     refresh();
@@ -103,8 +113,8 @@ export async function deleteGuestsAction(ids: string[]): Promise<Result<{ delete
   }
 }
 
-export type ImportRow = { name: string; phone: string; seats?: string | number | null };
-export type ImportResult = Result<{ added: number; completed: number; skipped: { row: number; name: string; reason: string }[] }>;
+export type ImportRow = { name: string; phone: string; phone2?: string; seats?: string | number | null };
+export type ImportResult = Result<{ added: number; completed: number; secondAdded: number; skipped: { row: number; name: string; reason: string }[] }>;
 
 /** Adds the rows from an uploaded guest list. Rows already on the list are skipped; a missing phone number is filled in. */
 export async function importGuestsAction(rows: ImportRow[]): Promise<ImportResult> {
@@ -113,9 +123,9 @@ export async function importGuestsAction(rows: ImportRow[]): Promise<ImportResul
     if (!Array.isArray(rows) || !rows.length) return { ok: false, error: 'The file has no guests.' };
     if (rows.length > 3000) return { ok: false, error: 'Please upload at most 3,000 guests at a time.' };
     const guests = await col('guests');
-    const match = guestMatcher(await guests.find({}, { projection: { name: 1, phone: 1 } }).toArray());
+    const match = guestMatcher(await guests.find({}, { projection: { name: 1, phone: 1, phone2: 1 } }).toArray());
     const seen = new Set<string>();
-    let completed = 0;
+    let completed = 0, secondAdded = 0;
     const taken = new Set<string>();
     const toAdd: GuestDoc[] = [];
     const skipped: { row: number; name: string; reason: string }[] = [];
@@ -127,18 +137,23 @@ export async function importGuestsAction(rows: ImportRow[]): Promise<ImportResul
       const key = [g.name.toLowerCase(), g.phone, g.phone ? '' : g.phoneRaw ?? ''].join('|');
       if (seen.has(key)) { skipped.push({ row: i + 1, name: g.name, reason: 'Appears twice in this file.' }); continue; }
       seen.add(key);
-      const m = match(g.name, g.phone);
+      const m = match(g.name, g.phone, g.phone2 ?? '');
+      if (m === 'add2') {
+        const res = await guests.updateOne({ name: g.name, phone: g.phone, $or: [{ phone2: null }, { phone2: '' }, { phone2: { $exists: false } }] }, { $set: { phone2: g.phone2, updatedAt: new Date() } }, { collation: { locale: 'en', strength: 2 } });
+        if (res.matchedCount) secondAdded++; else skipped.push({ row: i + 1, name: g.name, reason: 'Already on the guest list.' });
+        continue;
+      }
       if (m === 'skip') { skipped.push({ row: i + 1, name: g.name, reason: 'Already on the guest list.' }); continue; }
       if (m === 'fill') {
-        const res = await guests.updateOne({ name: g.name, phone: '' }, { $set: { phone: g.phone, phoneRaw: null, updatedAt: new Date() } }, { collation: { locale: 'en', strength: 2 } });
+        const res = await guests.updateOne({ name: g.name, phone: '' }, { $set: { phone: g.phone, phone2: g.phone2 ?? null, phoneRaw: null, updatedAt: new Date() } }, { collation: { locale: 'en', strength: 2 } });
         if (res.matchedCount) { completed++; continue; }
       }
       toAdd.push(g);
     }
     if (toAdd.length) await guests.insertMany(toAdd, { ordered: false });
-    await logActivity(user, `Uploaded a guest list: ${toAdd.length} added, ${completed ? `${completed} phone number(s) filled in, ` : ''}${skipped.length} skipped`);
+    await logActivity(user, `Uploaded a guest list: ${toAdd.length} added, ${completed ? `${completed} phone number(s) filled in, ` : ''}${secondAdded ? `${secondAdded} second number(s) added, ` : ''}${skipped.length} skipped`);
     refresh();
-    return { ok: true, added: toAdd.length, completed, skipped };
+    return { ok: true, added: toAdd.length, completed, secondAdded, skipped };
   } catch (e) {
     return { ok: false, error: errMsg(e) };
   }
@@ -187,6 +202,35 @@ export async function clearSentAction(id: string, channel: keyof typeof SEND_CHA
     await logActivity(user, `Marked ${SEND_CHANNEL_LABEL[channel]} as not sent`, { guest: res.name });
     refresh();
     return { ok: true };
+  } catch (e) {
+    return { ok: false, error: errMsg(e) };
+  }
+}
+
+export type ResetWhat = 'sent' | 'viewed' | 'all';
+
+/**
+ * Puts guests back to "not sent" and/or "not viewed" (e.g. the message never actually went out).
+ * "sent" clears WhatsApp, SMS from phone and Africa's Talking SMS; any admin may do it, like the ✕ on a chip.
+ * "viewed" clears the views and PDF downloads and deletes that history; only a super admin may do it.
+ */
+export async function resetStatusAction(ids: string[], what: ResetWhat): Promise<Result<{ reset: number }>> {
+  if (what !== 'sent' && what !== 'viewed' && what !== 'all') return { ok: false, error: 'Unknown status.' };
+  try {
+    const user = await assertUser(what === 'sent' ? undefined : 'super');
+    const objectIds = (Array.isArray(ids) ? ids : []).map(oid).filter((x): x is ObjectId => !!x);
+    if (!objectIds.length) return { ok: false, error: 'No guests selected.' };
+    const set: Partial<Record<'whatsapp' | 'sms' | 'phoneSms' | 'opens' | 'pdf', null>> = {};
+    if (what !== 'viewed') Object.assign(set, { whatsapp: null, sms: null, phoneSms: null });
+    if (what !== 'sent') Object.assign(set, { opens: null, pdf: null });
+    const guests = await col('guests');
+    const names = (await guests.find({ _id: { $in: objectIds } }, { projection: { name: 1 } }).toArray()).map((g) => g.name);
+    const res = await guests.updateMany({ _id: { $in: objectIds } }, { $set: set });
+    if (what !== 'sent') await (await col('guest_events')).deleteMany({ guestId: { $in: objectIds } });
+    const label = what === 'sent' ? 'not sent' : what === 'viewed' ? 'not viewed' : 'not sent and not viewed';
+    await logActivity(user, `Marked ${res.matchedCount} guest(s) as ${label}`, { guests: names.slice(0, 50) });
+    refresh();
+    return { ok: true, reset: res.matchedCount };
   } catch (e) {
     return { ok: false, error: errMsg(e) };
   }
