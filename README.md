@@ -24,7 +24,7 @@ The first time, open **http://localhost:3000/setup** and choose the super admin'
 | | Super admin | Admin |
 |---|---|---|
 | See the dashboard, guest list, views and PDF downloads | ✅ | ✅ |
-| Send on WhatsApp / SMS, copy links, download CSV | ✅ | ✅ |
+| Send on WhatsApp / SMS, copy links, download Excel / CSV | ✅ | ✅ |
 | Change own username and password (My account) | ✅ | ✅ |
 | Upload the list; add, edit, delete guests | ✅ | — |
 | Invite admins, reset their passwords, remove them (Team) | ✅ | — |
@@ -57,6 +57,7 @@ Upload an Excel (`.xlsx`) or CSV file (Upload list), or paste the list.
 - **Two numbers:** a *Phone 2* column (or both numbers in one cell, "0772 123456 / 0701 234567") gives the guest a second number. The guest list then has WhatsApp and SMS buttons for each; Africa's Talking SMS goes to the first number. Uploading the list again with a second number added fills it in for that guest.
 - **No phone number, or one that can't be read:** the guest is still added and gets a link. The guest list marks them *No phone number* or *Check phone number*, with a button to add it and a *No phone* filter. Uploading the list again with the number filled in completes that guest instead of adding them twice.
 - **Seats** is optional. If it's empty, it's 2 when the name has "Mr. & Mrs.", otherwise 1.
+- **Download (Excel / CSV):** on the Guests page, *Excel* or *CSV* downloads **every guest** (or only the ticked ones) with every status: overall status (Not sent / Sent, not viewed / Viewed / Downloaded PDF), phone numbers and phone status, WhatsApp and SMS from phone (when, by whom), views and PDF downloads (counts, first and last time), the link and the date added. Africa's Talking SMS is left out of the download. The Excel file has filter arrows on every column and a frozen header row and name column. To use it in Google Sheets, upload it to Google Drive and open it (or File → Import in a sheet).
 - **Reset status:** if a message didn't actually go out, press ✕ on its chip, or the ↺ button on the guest (or select several guests → *Reset status*). Choose *Not sent*, *Not viewed* (clears views, PDF downloads and their history; super admins only) or *Back to the start* (both). The invitation link doesn't change. Every reset goes into the activity log.
 
 Before anything is saved, you see a preview with bad numbers and duplicates marked. Uploading again only adds new guests. Renaming a guest keeps their link working: an old link moves to the new name.
@@ -76,7 +77,7 @@ Before anything is saved, you see a preview with bad numbers and duplicates mark
 ## Views and PDF downloads
 
 - **Download as PDF:** the round download button at the bottom right of the invitation (above the music button, outside the poster). The guest gets a one-page PDF of the finished poster with their name and seats, to keep on their phone.
-- **What admins see:** Overview has *Viewed*, *Sent, not viewed*, *Downloaded PDF* and *Views in total*, plus *Recent guest activity*. In the guest list, each guest shows "Viewed 3× · last time" and "PDF 1× · last time", and there are *Viewed* and *Downloaded PDF* filters. The CSV has the counts. The eye button (or a chip) opens the guest's **history**: every view and download with the time and the kind of device (e.g. "iPhone", "Android phone").
+- **What admins see:** Overview has *Viewed*, *Sent, not viewed*, *Downloaded PDF* and *Views in total*, plus *Recent guest activity*. In the guest list, each guest shows "Viewed 3× · last time" and "PDF 1× · last time", and there are *Viewed* and *Downloaded PDF* filters. The Excel / CSV download has the counts and times. The eye button (or a chip) opens the guest's **history**: every view and download with the time and the kind of device (e.g. "iPhone", "Android phone").
 - Downloads by a logged-in admin don't count.
 - Everything on a personal link counts for that guest, including anyone they forwarded it to.
 

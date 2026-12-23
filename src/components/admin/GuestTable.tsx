@@ -279,20 +279,21 @@ export default function GuestTable({
     setSelected(new Set());
   }
 
-  function downloadCsv() {
-    const list = selectedRows.length ? selectedRows : visible;
-    const esc = (s: string | number) => `"${String(s).replace(/"/g, '""')}"`;
-    const lines = [['Name', 'Phone', 'Phone 2', 'Seats', 'Link', 'WhatsApp sent', 'SMS from phone', 'SMS (Africa’s Talking)', 'Views', 'Last viewed', 'PDF downloads', 'Last download'].map(esc).join(',')]
-      .concat(list.map((g) => [
-        g.name, g.phoneDisplay || g.phoneRaw || '', g.phone2Display, g.seats, g.url, g.whatsapp ? when(g.whatsapp.at) : '', g.phoneSms ? when(g.phoneSms.at) : '', g.sms ? g.sms.status : '',
-        g.opens?.count ?? 0, g.opens ? when(g.opens.lastAt) : '', g.pdf?.count ?? 0, g.pdf ? when(g.pdf.lastAt) : '',
-      ].map(esc).join(',')));
-    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  /** Excel or CSV of the ticked guests, or of every guest when none are ticked (the file has its own filters). */
+  async function download(kind: 'xlsx' | 'csv') {
+    const list = selectedRows.length ? selectedRows : rows;
+    if (!list.length) return;
+    const { guestsXlsx, guestsCsv } = await import('@/lib/guest-export');
+    const d = new Date();
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'guest-links.csv';
+    a.href = URL.createObjectURL(kind === 'xlsx' ? guestsXlsx(list) : guestsCsv(list));
+    a.download = `guest-list-${stamp}${selectedRows.length ? '-selected' : ''}.${kind}`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    setToast(`${list.length} guest(s) downloaded as ${kind === 'xlsx' ? 'Excel' : 'CSV'}`);
   }
 
   /* ---------- one-by-one sender (WhatsApp, or SMS from the admin's phone) ---------- */
@@ -345,7 +346,8 @@ export default function GuestTable({
           <button className="btn btn-sm" disabled={!selected.size} onClick={() => setResetFor(selectedRows)} title="Mark the selected guests as not sent or not viewed">
             <Icon name="reset" /> Reset status
           </button>
-          <button className="btn btn-sm" onClick={downloadCsv} disabled={!visible.length}><Icon name="download" /> CSV</button>
+          <button className="btn btn-sm" onClick={() => download('xlsx')} disabled={!rows.length} title={selected.size ? 'Download the selected guests as an Excel sheet with every status, with filters' : 'Download every guest as an Excel sheet with every status, with filters (also opens in Google Sheets)'}><Icon name="download" /> Excel</button>
+          <button className="btn btn-sm" onClick={() => download('csv')} disabled={!rows.length} title={selected.size ? 'Download the selected guests as CSV' : 'Download every guest as CSV'}><Icon name="download" /> CSV</button>
           {isSuper && <button className="btn btn-sm btn-danger" disabled={!selected.size} onClick={deleteSelected}><Icon name="trash" /> Delete</button>}
           {selected.size > 0 && <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set())}>Clear</button>}
           {lastId && byId.get(lastId) && (
